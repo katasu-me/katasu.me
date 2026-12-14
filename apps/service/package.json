@@ -37,7 +37,7 @@
     "@tanstack/react-router-ssr-query": "^1.167.3",
     "@tanstack/react-start": "^1.169.4",
     "@tanstack/router-plugin": "^1.168.48",
-    "better-auth": "^1.7.18",
+    "better-auth": "^1.7.29",
     "budoux": "^0.10.3",
     "drizzle-kit": "^0.31.11",
     "drizzle-orm": "^0.45.4",
