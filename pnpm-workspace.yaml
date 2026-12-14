@@ -28,3 +28,7 @@ overrides:
   solid-js: ^1.9.17
   # drizzle-kit@0.31 が依存する @esbuild-kit/core-utils（非推奨）が esbuild@~0.18.20 に固定しているため
   "@esbuild-kit/core-utils>esbuild": ^0.25.12
+  # miniflare が ws@8.21.0、@cloudflare/vite-plugin が ws@8.22.0 に固定しているため（ws@8.23.1 を使う miniflare は minimumReleaseAge を満たしていない）
+  ws: ^8.23.1
+  # @storybook/react-vite@10 が依存する @joshwooding/vite-plugin-react-docgen-typescript@0.7 が glob@^13 を使っているため
+  "@joshwooding/vite-plugin-react-docgen-typescript>glob": ^14.0.7
