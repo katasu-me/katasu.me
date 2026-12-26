@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { checkImageStatus, updateImageStatus } from "@katasu.me/service-db";
+import { checkImageStatus, checkUserExists, updateImageStatus } from "@katasu.me/service-db";
 import { logError } from "@/libs/log-error";
 import {
   deleteImageFromR2,
@@ -45,6 +45,13 @@ async function handleModerate(message: Message<UploadJobMessage>): Promise<void>
     const imageData = await tempObject.arrayBuffer();
     const contentType = tempObject.httpMetadata?.contentType ?? DEFAULT_MODERATION_CONTENT_TYPE;
 
+    // 退会した人の画像は、外部へ送信せずに破棄する（投稿前なので画像の行はまだなく、ユーザーで判定する）
+    if (await isUserDeleted(userId)) {
+      await discardTempImage(tempImageId);
+      message.ack();
+      return;
+    }
+
     const flagged = await moderateImage(imageData, contentType);
 
     await putModerationMarker(env.TEMP_R2_BUCKET, tempImageId, { flagged, userId });
@@ -77,6 +84,21 @@ async function discardTempImage(imageId: string): Promise<void> {
     deleteTempImage(env.TEMP_R2_BUCKET, imageId),
     deleteModerationMarker(env.TEMP_R2_BUCKET, imageId),
   ]);
+}
+
+/**
+ * ユーザーが退会済みかを確認する
+ *
+ * 確認できない場合は、退会した人の画像を外部へ送らないようthrowしてリトライさせる
+ */
+async function isUserDeleted(userId: string): Promise<boolean> {
+  const result = await checkUserExists(env.DB, userId);
+
+  if (!result.success) {
+    throw result.error.rawError ?? new Error(result.error.message);
+  }
+
+  return !result.data;
 }
 
 /**

@@ -291,6 +291,27 @@ export async function deleteModerationMarker(r2: R2Bucket, tempImageId: string):
 }
 
 /**
+ * 一時バケットにある画像本体とモデレーションマーカーを、本人のものだけ削除する
+ *
+ * 一時バケットのキーにはユーザーIDが含まれないため、保存時に記録した所有者を照合してから消す
+ *
+ * @param r2 一時バケットのR2インスタンス
+ * @param tempImageId 一時画像ID
+ * @param userId リクエストユーザーのID
+ */
+export async function deleteOwnTempImage(r2: R2Bucket, tempImageId: string, userId: string): Promise<void> {
+  const [image, marker] = await Promise.all([
+    r2.head(sanitizePathComponent(tempImageId)),
+    getModerationMarker(r2, tempImageId),
+  ]);
+
+  await Promise.all([
+    image?.customMetadata?.userId === userId && deleteTempImage(r2, tempImageId),
+    marker?.userId === userId && deleteModerationMarker(r2, tempImageId),
+  ]);
+}
+
+/**
  * モデレーション結果マーカーを書き込む
  * @param r2 一時バケットのR2インスタンス
  * @param tempImageId 一時画像ID

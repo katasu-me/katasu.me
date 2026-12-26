@@ -74,24 +74,54 @@ export async function createUser(id: string, overrides: { name?: string } = {}):
     .run();
 }
 
-/** 指定した操作だけが失敗するR2に差し替えて処理を実行する */
-export async function withBrokenBucket<T>(method: "delete" | "list", callback: () => Promise<T>): Promise<T> {
-  const bucket = env.IMAGES_R2_BUCKET;
+/** envの一部を差し替えて処理を実行する */
+export async function withEnv<T>(overrides: Partial<Cloudflare.Env>, callback: () => Promise<T>): Promise<T> {
+  const originals = Object.fromEntries(Object.keys(overrides).map((key) => [key, Reflect.get(env, key)]));
 
-  const brokenBucket = new Proxy(bucket, {
-    get: (target, key) =>
-      key === method
-        ? async () => {
-            throw new Error("R2 is unavailable");
-          }
-        : Reflect.get(target, key),
-  });
-
-  Object.assign(env, { IMAGES_R2_BUCKET: brokenBucket });
+  Object.assign(env, overrides);
 
   try {
     return await callback();
   } finally {
-    Object.assign(env, { IMAGES_R2_BUCKET: bucket });
+    Object.assign(env, originals);
+  }
+}
+
+/** 指定した操作だけを差し替えたR2やKVを作る */
+export function overrideMethod<T extends object, K extends keyof T>(target: T, method: K, override: T[K]): T {
+  return new Proxy(target, {
+    get: (original, key) => (key === method ? override : Reflect.get(original, key)),
+  });
+}
+
+const fail = async () => {
+  throw new Error("Storage is unavailable");
+};
+
+/** 指定した操作だけが失敗する公開バケットに差し替えて処理を実行する */
+export function withBrokenBucket<T>(method: "delete" | "list", callback: () => Promise<T>): Promise<T> {
+  return withEnv({ IMAGES_R2_BUCKET: overrideMethod(env.IMAGES_R2_BUCKET, method, fail) }, callback);
+}
+
+/** 指定した操作だけが失敗する一時バケットに差し替えて処理を実行する */
+export function withBrokenTempBucket<T>(method: "delete", callback: () => Promise<T>): Promise<T> {
+  return withEnv({ TEMP_R2_BUCKET: overrideMethod(env.TEMP_R2_BUCKET, method, fail) }, callback);
+}
+
+/** 指定した操作だけが失敗するKVに差し替えて処理を実行する */
+export function withBrokenKV<T>(method: "put" | "delete", callback: () => Promise<T>): Promise<T> {
+  return withEnv({ CACHE_KV: overrideMethod(env.CACHE_KV, method, fail) }, callback);
+}
+
+/** 指定したテーブルの行を削除できない状態にして処理を実行する */
+export async function withUndeletableTable<T>(table: "user" | "image", callback: () => Promise<T>): Promise<T> {
+  await queryRows(
+    `CREATE TRIGGER fail_delete BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'secret detail'); END`,
+  );
+
+  try {
+    return await callback();
+  } finally {
+    await queryRows("DROP TRIGGER fail_delete");
   }
 }

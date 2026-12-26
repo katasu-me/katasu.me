@@ -151,6 +151,55 @@ describe("画像の投稿", () => {
     expect(await readObjects(env.TEMP_R2_BUCKET)).toEqual([]);
   });
 
+  it("投稿前に退会したら、残った違反判定のジョブはOpenAIへ送らずに一時画像を消す", async () => {
+    const cookie = await createLoggedInUser(getAuth(), "left");
+    const tempImageId = await uploadTemp(cookie, await createJpegWithGps(64, 32));
+    const sentImages = stubModeration();
+    const formData = new FormData();
+    formData.append("confirmation", "またね");
+    await runInRequest(cookie, () => deleteAccountFn({ data: formData }));
+
+    const message = await runQueue({ type: "moderate", tempImageId, userId: "left" });
+
+    expect(message.ack).toHaveBeenCalledOnce();
+    expect(sentImages).toEqual([]);
+    expect(await readObjects(env.TEMP_R2_BUCKET)).toEqual([]);
+  });
+
+  it("画像を削除したら、残った違反判定のジョブはOpenAIへ送らない", async () => {
+    const cookie = await createLoggedInUser(getAuth(), "removed");
+    const imageId = await uploadTemp(cookie, await createJpegWithGps(64, 32));
+    await publish(cookie, imageId);
+    const sentImages = stubModeration();
+    await runInRequest(cookie, () => deleteImageFn({ data: { imageId } }));
+
+    const message = await runQueue({ type: "moderate", tempImageId: imageId, userId: "removed" });
+
+    expect(message.ack).toHaveBeenCalledOnce();
+    expect(sentImages).toEqual([]);
+    expect(await readObjects(env.TEMP_R2_BUCKET)).toEqual([]);
+  });
+
+  it("退会したかを確認できないときは、OpenAIへ送らずにリトライする", async () => {
+    const cookie = await createLoggedInUser(getAuth(), "unsure");
+    const tempImageId = await uploadTemp(cookie, await createJpegWithGps(64, 32));
+    const sentImages = stubModeration();
+    await queryRows("ALTER TABLE user RENAME TO user_broken");
+
+    try {
+      const message = await runQueue({ type: "moderate", tempImageId, userId: "unsure" });
+
+      expect(message.retry).toHaveBeenCalledOnce();
+      expect(message.ack).not.toHaveBeenCalled();
+      expect(sentImages).toEqual([]);
+    } finally {
+      await queryRows("ALTER TABLE user_broken RENAME TO user");
+    }
+
+    await runQueue({ type: "moderate", tempImageId, userId: "unsure" });
+    expect(sentImages).toHaveLength(1);
+  });
+
   it("公開した直後の回収に失敗しても、リトライで公開画像を消す", async () => {
     const cookie = await createLoggedInUser(getAuth(), "cleanup-retry");
     const imageId = await uploadTemp(cookie, await createJpegWithGps(64, 32));

@@ -11,6 +11,8 @@ import { getDB } from "../db";
  * この画像だけで使われていたタグも一緒に削除する。ただし運営が非表示にしたタグ（hiddenAtあり）は、
  * 同じ名前で作り直すと非表示が解除されてしまうため残す（退会時にはユーザーごと削除される）
  *
+ * 何度実行しても同じ結果になる。対象がない場合も成功を返し、他人の画像かどうかは区別しない
+ *
  * @param dbInstance D1インスタンス
  * @param imageId 画像ID
  * @param userId ユーザーID
@@ -25,7 +27,7 @@ export async function deleteImage(
     const db = getDB(dbInstance);
 
     // 画像を消すと関連付けも連動して消えるため、使われなくなるタグを先に消す（batchは1トランザクションで実行される）
-    const [, imageResult] = await db.batch([
+    await db.batch([
       db.delete(tag).where(
         and(
           eq(tag.userId, userId),
@@ -55,18 +57,8 @@ export async function deleteImage(
           ),
         ),
       ),
-      db
-        .delete(image)
-        .where(and(eq(image.id, imageId), eq(image.userId, userId)))
-        .returning({ id: image.id }),
+      db.delete(image).where(and(eq(image.id, imageId), eq(image.userId, userId))),
     ]);
-
-    if (imageResult.length === 0) {
-      return {
-        success: false,
-        error: { message: "画像が見つからないか、削除する権限がありません" },
-      };
-    }
 
     return {
       success: true,

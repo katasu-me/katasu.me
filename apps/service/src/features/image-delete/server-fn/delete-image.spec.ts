@@ -3,7 +3,15 @@ import { env } from "cloudflare:workers";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAuth } from "@/features/auth/libs/auth";
 import { createLoggedInUser } from "../../../../test/google-login";
-import { queryRows, setupPlatform, withBrokenBucket } from "../../../../test/platform";
+import {
+  overrideMethod,
+  queryRows,
+  setupPlatform,
+  withBrokenBucket,
+  withBrokenTempBucket,
+  withEnv,
+  withUndeletableTable,
+} from "../../../../test/platform";
 import { runInRequest } from "../../../../test/server-fn";
 import { deleteImageFn } from "./delete-image";
 
@@ -42,30 +50,30 @@ const listFiles = async (userId: string) => {
   return objects.map(({ key }) => key);
 };
 
-/** R2の削除を、呼ばれた順番（1始まり）に応じて差し替えて処理を実行する */
-async function withDeleteHook<T>(
+/** 公開バケットの削除を、呼ばれた順番（1始まり）に応じて差し替えて処理を実行する */
+function withDeleteHook<T>(
   hook: (count: number, bucket: R2Bucket) => Promise<void>,
   callback: () => Promise<T>,
 ): Promise<T> {
   const bucket = env.IMAGES_R2_BUCKET;
   let count = 0;
 
-  const hookedBucket = {
-    delete: async (key: string) => {
-      count++;
-      await hook(count, bucket);
-      await bucket.delete(key);
-    },
-  };
+  const hookedBucket = overrideMethod(bucket, "delete", async (key) => {
+    count++;
+    await hook(count, bucket);
+    await bucket.delete(key);
+  });
 
-  Object.assign(env, { IMAGES_R2_BUCKET: hookedBucket });
-
-  try {
-    return await callback();
-  } finally {
-    Object.assign(env, { IMAGES_R2_BUCKET: bucket });
-  }
+  return withEnv({ IMAGES_R2_BUCKET: hookedBucket }, callback);
 }
+
+/** 投稿処理を待っている一時画像と、違反判定の結果を置く */
+async function createTempImage(id: string, userId: string) {
+  await env.TEMP_R2_BUCKET.put(id, "temp", { customMetadata: { userId, width: "1", height: "1" } });
+  await env.TEMP_R2_BUCKET.put(`moderation/${id}`, JSON.stringify({ flagged: false, userId }));
+}
+
+const listTempFiles = async () => (await env.TEMP_R2_BUCKET.list()).objects.map(({ key }) => key);
 
 const deleteImage = (imageId: string) => runInRequest(cookie, () => deleteImageFn({ data: { imageId } }));
 
@@ -76,6 +84,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
+  await Promise.all((await listTempFiles()).map((key) => env.TEMP_R2_BUCKET.delete(key)));
   await queryRows("DELETE FROM image");
   await queryRows("DELETE FROM tag");
 
@@ -101,16 +110,44 @@ describe("deleteImageFn", () => {
     expect(await listFiles("owner")).toEqual(["images/owner/sibling.webp", "images/owner/sibling_thumbnail.webp"]);
   });
 
-  it("他人の画像を指定しても、画像もタグも削除されない", async () => {
-    const { result } = await deleteImage("other-image");
+  it("他人の画像を指定しても何も削除されず、画像があるかどうかも分からない", async () => {
+    await createTempImage("other-image", "other");
 
-    expect(result).toMatchObject({ success: false });
+    const { result } = await deleteImage("other-image");
+    const { result: resultForUnknown } = await deleteImage("unknown-image");
+
+    expect(result).toEqual(resultForUnknown);
     expect(await getIds("image", "other")).toEqual(["other-image"]);
     expect(await getIds("tag", "other")).toEqual(["other-tag"]);
     expect(await listFiles("other")).toEqual([
       "images/other/other-image.webp",
       "images/other/other-image_thumbnail.webp",
     ]);
+    expect(await listTempFiles()).toEqual(["moderation/other-image", "other-image"]);
+  });
+
+  it("投稿処理を待っている一時画像と違反判定の結果も削除する", async () => {
+    await createTempImage("target", "owner");
+    await createTempImage("sibling", "owner");
+
+    await deleteImage("target");
+
+    expect(await listTempFiles()).toEqual(["moderation/sibling", "sibling"]);
+  });
+
+  it("一時画像を削除できなかったら行を残し、もう一度削除すれば消える", async () => {
+    await createTempImage("target", "owner");
+
+    const { result } = await withBrokenTempBucket("delete", () => deleteImage("target"));
+
+    expect(result).toEqual({ success: false, error: "画像ファイルの削除に失敗しました" });
+    expect(await getIds("image", "owner")).toContain("target");
+
+    const retried = await deleteImage("target");
+
+    expect(retried.result).toMatchObject({ success: true });
+    expect(await getIds("image", "owner")).toEqual(["sibling"]);
+    expect(await listTempFiles()).toEqual([]);
   });
 
   it("画像ファイルを削除できなかったら行を残し、もう一度削除すれば公開画像も消える", async () => {
@@ -143,7 +180,7 @@ describe("deleteImageFn", () => {
     expect(await listFiles("owner")).not.toContain("images/owner/target.webp");
   });
 
-  it("並行して置かれた画像を回収できなかったら成功と偽らず、行がなくてもやり直しで消える", async () => {
+  it("並行して置かれた画像を回収できなかったら成功と偽らず、やり直せば成功して消える", async () => {
     let latePut: Promise<unknown> | undefined;
     const { result } = await withDeleteHook(
       async (count, bucket) => {
@@ -159,25 +196,17 @@ describe("deleteImageFn", () => {
     expect(result).toEqual({ success: false, error: "画像ファイルの削除に失敗しました" });
     expect(await listFiles("owner")).toContain("images/owner/target.webp");
 
-    await deleteImage("target");
+    const retried = await deleteImage("target");
 
+    expect(retried.result).toEqual({ success: true, redirectTo: "/user/owner" });
     expect(await listFiles("owner")).not.toContain("images/owner/target.webp");
   });
 
   it("DBの削除に失敗したら、タグだけが消えた状態にせず、もう一度削除できる", async () => {
-    await queryRows(
-      "CREATE TRIGGER fail_delete BEFORE DELETE ON image BEGIN SELECT RAISE(ABORT, 'secret detail'); END",
-    );
+    const { result } = await withUndeletableTable("image", () => deleteImage("target"));
 
-    try {
-      const { result } = await deleteImage("target");
-
-      expect(result).toMatchObject({ success: false });
-      expect(JSON.stringify(result)).not.toContain("secret detail");
-    } finally {
-      await queryRows("DROP TRIGGER fail_delete");
-    }
-
+    expect(result).toMatchObject({ success: false });
+    expect(JSON.stringify(result)).not.toContain("secret detail");
     expect(await getIds("tag", "owner")).toContain("only");
     expect(await queryRows("SELECT tag_id FROM image_tag WHERE image_id = 'target'")).toHaveLength(3);
 
