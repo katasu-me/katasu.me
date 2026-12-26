@@ -4,24 +4,49 @@ import { redirect } from "@tanstack/react-router";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { APIError } from "better-auth/api";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { drizzle } from "drizzle-orm/d1";
 import { nanoid } from "nanoid";
+import { logAuthMessage } from "@/libs/log-error";
+import { IS_SIGNUP_PAUSED, SIGNUP_PAUSED_ERROR_CODE, SIGNUP_PAUSED_MESSAGE } from "../constants/signup";
+import { withSafeErrors } from "./safe-adapter";
+
+/** Googleのトークンはログイン時の本人確認にしか使わないため保存しない（IDトークンには氏名とメールアドレスも含まれる） */
+const EMPTY_OAUTH_TOKENS = {
+  accessToken: null,
+  refreshToken: null,
+  idToken: null,
+  accessTokenExpiresAt: null,
+  refreshTokenExpiresAt: null,
+};
+
+/**
+ * 接続元の情報は使っていないため保存しない
+ *
+ * NOTE: `advanced.ipAddress.disableIpTracking` はログイン試行の回数制限まで無効にするため使わない
+ */
+const EMPTY_CLIENT_INFO = {
+  ipAddress: null,
+  userAgent: null,
+};
 
 export function getAuth() {
   return betterAuth({
     baseURL: env.BETTER_AUTH_URL,
     secret: env.BETTER_AUTH_SECRET,
-    database: drizzleAdapter(drizzle(env.DB, { schema }), {
-      provider: "sqlite",
-    }),
+    database: withSafeErrors(
+      drizzleAdapter(drizzle(env.DB, { schema }), {
+        provider: "sqlite",
+      }),
+    ),
+    logger: {
+      log: logAuthMessage,
+    },
     session: {
       expiresIn: 60 * 60 * 24 * 7, // 7日間
       updateAge: 60 * 60 * 24, // 24時間ごとに更新
-      cookieCache: {
-        enabled: true,
-        maxAge: 5 * 60,
-      },
+      // cookieCacheは使わない。署名のみのCookieにメールアドレスなどが入り、退会・ログアウト後も期限まで有効になるため
     },
     socialProviders: {
       google: {
@@ -33,6 +58,13 @@ export function getAuth() {
       user: {
         create: {
           before: async (user) => {
+            if (IS_SIGNUP_PAUSED) {
+              throw new APIError("FORBIDDEN", {
+                code: SIGNUP_PAUSED_ERROR_CODE,
+                message: SIGNUP_PAUSED_MESSAGE,
+              });
+            }
+
             // クローズドβテストユーザーのみに制限
             // TODO: リリース時に削除
             const allowedEmailsStr = env.BETA_ALLOWED_EMAILS;
@@ -55,6 +87,14 @@ export function getAuth() {
             };
           },
         },
+      },
+      account: {
+        create: { before: async () => ({ data: EMPTY_OAUTH_TOKENS }) },
+        update: { before: async () => ({ data: EMPTY_OAUTH_TOKENS }) },
+      },
+      session: {
+        create: { before: async () => ({ data: EMPTY_CLIENT_INFO }) },
+        update: { before: async () => ({ data: EMPTY_CLIENT_INFO }) },
       },
     },
     advanced: {
@@ -104,4 +144,11 @@ export async function requireAuth(): Promise<{
   }
 
   return { auth, session };
+}
+
+/**
+ * 現在のセッションを破棄し、ブラウザのセッションCookieを消す
+ */
+export async function destroySession(auth: ReturnType<typeof getAuth>): Promise<void> {
+  await auth.api.signOut({ headers: getRequestHeaders() });
 }
