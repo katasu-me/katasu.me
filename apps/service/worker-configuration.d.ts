@@ -6,8 +6,6 @@ declare namespace Cloudflare {
     CACHE_KV: KVNamespace;
     VITE_SITE_URL: string;
     VITE_IMAGE_R2_URL: string;
-    VITE_UMAMI_SCRIPT_URL: string;
-    VITE_UMAMI_WEBSITE_ID: string;
     VITE_REPORT_IMAGE_TILLY_EMBED_ID: string;
     VITE_REPORT_USER_TILLY_EMBED_ID: string;
     BETTER_AUTH_URL: string;

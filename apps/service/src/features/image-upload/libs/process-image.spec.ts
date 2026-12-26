@@ -1,5 +1,42 @@
-import { describe, expect, it } from "vitest";
-import { calcResizedDimensions, pickFallbackEncodeType, renameExtension } from "./process-image";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { calcResizedDimensions, pickFallbackEncodeType, processImageFile, renameExtension } from "./process-image";
+
+vi.mock("./thumbhash", () => ({ calculateThumbHashFromBitmap: () => "thumbhash" }));
+
+describe("processImageFile", () => {
+  /** 再エンコード後のファイルが、元のファイルより大きくなるブラウザを再現する */
+  function stubEncoder(width: number, height: number) {
+    vi.stubGlobal("createImageBitmap", async () => ({ width, height, close: () => {} }));
+    vi.stubGlobal(
+      "OffscreenCanvas",
+      class {
+        getContext = () => ({ drawImage: () => {} });
+        convertToBlob = async () => new Blob([new Uint8Array(3 * 1024 * 1024)], { type: "image/webp" });
+      },
+    );
+  }
+
+  const original = new File([new Uint8Array(2 * 1024 * 1024)], "photo.png", { type: "image/png" });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("縮小が必要な画像は、ファイルが大きくなっても縮小後のものを送る（元の画素数ではサーバーに拒否されるため）", async () => {
+    stubEncoder(8000, 6000);
+
+    const { file, width, height } = await processImageFile(original);
+
+    expect(file.type).toBe("image/webp");
+    expect([width, height]).toEqual([2048, 1536]);
+  });
+
+  it("縮小が不要な画像は、再エンコードで大きくなったら元のファイルを送る", async () => {
+    stubEncoder(2000, 1500);
+
+    expect((await processImageFile(original)).file).toBe(original);
+  });
+});
 
 describe("calcResizedDimensions", () => {
   it("最大辺長以下の画像はリサイズ不要と判定する", () => {

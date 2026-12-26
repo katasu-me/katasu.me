@@ -10,8 +10,15 @@ compatibility_flags = ["nodejs_compat_v2", "global_fetch_strictly_public"]
 workers_dev = false
 preview_urls = false
 
-[observability]
+# アプリが出力するログと例外だけを残す
+# リクエストごとの実行ログにはURLやヘッダー（接続元IPなど）が入るため記録しない
+[observability.logs]
 enabled = true
+invocation_logs = false
+
+# 期限切れのセッションの削除と、退会の後片付けの再試行を毎日 03:00 (JST) に行う
+[triggers]
+crons = ["0 18 * * *"]
 
 # Smart Placement
 # Docs: https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement

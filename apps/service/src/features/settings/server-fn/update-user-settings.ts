@@ -6,7 +6,8 @@ import { ERROR_MESSAGE } from "@/constants/error";
 import { requireAuth } from "@/features/auth/libs/auth";
 import { generateAvatarImage, getImageDimensions } from "@/features/image-upload/libs/image";
 import { CACHE_KEYS, invalidateCache } from "@/libs/cache";
-import { uploadAvatarImage } from "@/libs/r2";
+import { logError } from "@/libs/log-error";
+import { deleteAvatarFromR2, uploadAvatarImage } from "@/libs/r2";
 import { userSettingsFormSchema } from "../schemas/user-settings";
 
 type UpdateUserSettingsResult =
@@ -57,7 +58,18 @@ export const updateUserSettingsFn = createServerFn({ method: "POST" })
     updateData.name = data.username;
 
     if (data.removeAvatar) {
-      // removeAvatarがあるなら、アバター画像を未設定に
+      // 画像が残ったまま「未設定」と表示しないよう、先に画像を削除する（何度実行しても同じ結果になるため、失敗時はやり直せる）
+      try {
+        await deleteAvatarFromR2(env.IMAGES_R2_BUCKET, session.user.id);
+      } catch (error) {
+        logError("[settings] アバター画像の削除に失敗しました:", error);
+
+        return {
+          success: false,
+          error: "アバター画像の削除に失敗しました",
+        };
+      }
+
       updateData.avatarSetAt = null;
     } else if (data.avatar instanceof File && data.avatar.size > 0) {
       // アバター画像を変更
@@ -77,7 +89,7 @@ export const updateUserSettingsFn = createServerFn({ method: "POST" })
 
         updateData.avatarSetAt = new Date();
       } catch (error) {
-        console.error("[settings] アバター画像の処理に失敗しました:", error);
+        logError("[settings] アバター画像の処理に失敗しました:", error);
 
         return {
           success: false,
@@ -86,10 +98,10 @@ export const updateUserSettingsFn = createServerFn({ method: "POST" })
       }
     }
 
-    try {
-      await updateUser(env.DB, session.user.id, updateData);
-    } catch (error) {
-      console.error("[settings] ユーザー情報の更新に失敗しました:", error);
+    const updateResult = await updateUser(env.DB, session.user.id, updateData);
+
+    if (!updateResult.success) {
+      logError("[settings] ユーザー情報の更新に失敗しました:", updateResult.error);
 
       return {
         success: false,

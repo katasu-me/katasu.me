@@ -1,4 +1,5 @@
 export * from "./lib/error";
+export * from "./queries/auth";
 export * from "./queries/avatar";
 export * from "./queries/db";
 export * from "./queries/image";

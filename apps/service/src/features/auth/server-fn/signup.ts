@@ -8,6 +8,7 @@ import { requireAuth } from "@/features/auth/libs/auth";
 import { signUpFormSchema } from "@/features/auth/schemas/signup";
 import { generateAvatarImage, getImageDimensions } from "@/features/image-upload/libs/image";
 import { CACHE_KEYS, invalidateCache } from "@/libs/cache";
+import { logError } from "@/libs/log-error";
 import { uploadAvatarImage } from "@/libs/r2";
 
 type SignUpResult =
@@ -74,7 +75,7 @@ export const signupAction = createServerFn({ method: "POST" })
           userId: session.user.id,
         });
       } catch (error) {
-        console.error("[auth] アバター画像の処理に失敗しました:", error);
+        logError("[auth] アバター画像の処理に失敗しました:", error);
 
         return {
           success: false,
@@ -91,7 +92,7 @@ export const signupAction = createServerFn({ method: "POST" })
         privacyPolicyAgreedAt: new Date(),
       });
     } catch (error) {
-      console.error("[auth] ユーザー情報の更新に失敗しました:", error);
+      logError("[auth] ユーザー情報の更新に失敗しました:", error);
 
       return {
         success: false,

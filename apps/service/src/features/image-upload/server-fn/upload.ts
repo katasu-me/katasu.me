@@ -4,6 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { ERROR_MESSAGE } from "@/constants/error";
 import { requireAuth } from "@/features/auth/libs/auth";
 import { CACHE_KEYS, invalidateCaches } from "@/libs/cache";
+import { logError } from "@/libs/log-error";
 import { getModerationMarker, headTempImage } from "@/libs/r2";
 import { getThumbHashHSL } from "@/libs/thumbhash";
 import type { UploadJobMessage } from "@/types/upload";
@@ -87,7 +88,7 @@ export const uploadFn = createServerFn({ method: "POST" })
     });
 
     if (!registerResult.success) {
-      console.error("[gallery] Image registration to DB failed:", registerResult.error);
+      logError("[gallery] Image registration to DB failed:", registerResult.error);
 
       // 一時ファイルは削除しない（再送信で再利用できる。放置されてもライフサイクルルールが回収する）
       return {
@@ -107,12 +108,12 @@ export const uploadFn = createServerFn({ method: "POST" })
     try {
       await env.UPLOAD_QUEUE.send(uploadJob);
     } catch (error) {
-      console.error("[gallery] Failed to enqueue publish job:", error);
+      logError("[gallery] Failed to enqueue publish job:", error);
       // DB行を削除して同じtempImageIdでの再送を可能にする
       try {
         await deleteImage(env.DB, imageId, userId);
       } catch (deleteError) {
-        console.error("[gallery] Failed to rollback image registration:", deleteError);
+        logError("[gallery] Failed to rollback image registration:", deleteError);
       }
       return {
         success: false,
