@@ -20,6 +20,8 @@ const URL_CANDIDATE_REGEX = /[^\s"'<>]+/g;
 const EMAIL_CANDIDATE_REGEX = /[^\s"'<>(),;:=]+/g;
 /** トークンやBase64など、IDより十分に長い連続した文字列（nanoidは21文字） */
 const LONG_TOKEN_REGEX = /[A-Za-z0-9_+/=.-]{40,}/g;
+/** セッショントークン（英数字だけの32文字）。R2のキーなどを巻き込まないよう、記号を含む文字列とは長さの基準を分ける */
+const ALPHANUMERIC_TOKEN_REGEX = /[A-Za-z0-9]{32,}/g;
 
 /** 値を含まず、テーブル名・列名・エラーコードだけが入るDBエラーの断片 */
 const DB_ERROR_PATTERNS = [
@@ -31,10 +33,11 @@ const DB_ERROR_PATTERNS = [
 const DB_ERROR_CODE_REGEX = /\b(?:SQLITE_[A-Z_]+|D1_[A-Z_]*ERROR)\b/g;
 
 function redactUrlQuery(text: string): string {
-  const schemeIndex = text.indexOf("://");
-  const queryIndex = schemeIndex === -1 ? -1 : text.slice(schemeIndex).search(/[?#]/);
+  // 「/path?query」のような相対URLも対象にする
+  const pathIndex = text.indexOf("/");
+  const queryIndex = pathIndex === -1 ? -1 : text.slice(pathIndex).search(/[?#]/);
 
-  return queryIndex === -1 ? text : `${text.slice(0, schemeIndex + queryIndex)}?[redacted]`;
+  return queryIndex === -1 ? text : `${text.slice(0, pathIndex + queryIndex)}?[redacted]`;
 }
 
 function redactEmail(text: string): string {
@@ -51,7 +54,8 @@ export function redactText(text: string): string {
   const redacted = text
     .replace(URL_CANDIDATE_REGEX, redactUrlQuery)
     .replace(EMAIL_CANDIDATE_REGEX, redactEmail)
-    .replace(LONG_TOKEN_REGEX, "[token]");
+    .replace(LONG_TOKEN_REGEX, "[token]")
+    .replace(ALPHANUMERIC_TOKEN_REGEX, "[token]");
 
   return redacted.length > MAX_MESSAGE_LENGTH ? `${redacted.slice(0, MAX_MESSAGE_LENGTH)}…` : redacted;
 }

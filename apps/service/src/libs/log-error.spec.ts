@@ -55,6 +55,14 @@ describe("logError", () => {
     expect(getOutput()).not.toMatch(/secret|me@example|a1B2/);
   });
 
+  it("相対URLのクエリとセッショントークンも伏せ、調査に使うR2のキーは残す", () => {
+    const sessionToken = "aB3dE6gH".repeat(4);
+    const avatarKey = "avatars/V1StGXR8_Z5jdHi6B-myT.webp";
+    logError("失敗:", new Error(`GET /auth/callback?code=secret for ${sessionToken} (${avatarKey})`));
+
+    expect(getOutput()).toContain(`GET /auth/callback?[redacted] for [token] (${avatarKey})`);
+  });
+
   it("外部から長い文字列を送られても、ログの整形で処理が止まらない", () => {
     const startedAt = performance.now();
     logError("失敗:", new Error("http://".repeat(200_000)));
