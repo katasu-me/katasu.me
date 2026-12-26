@@ -11,7 +11,7 @@ import {
 } from "../../../../test/google-login";
 import { createUser, queryRows, setupPlatform } from "../../../../test/platform";
 import { runInRequest } from "../../../../test/server-fn";
-import { getAuth, requireAuth } from "./auth";
+import { destroySession, getAuth, requireAuth } from "./auth";
 
 const signup = vi.hoisted(() => ({ isPaused: true }));
 
@@ -163,6 +163,22 @@ describe("getAuth", () => {
     const rejected = await runInRequest(cookie, requireAuth);
     expect(rejected.result).toBeUndefined();
     expect(rejected.thrown).toMatchObject({ options: { to: "/" } });
+  });
+
+  it("サーバー側でセッションを破棄できなくても、ブラウザのセッションCookieは期限切れにする", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { cookie, setCookies: loginCookies } = await loginWithGoogle(getAuth(), await createExistingUser("stuck"));
+    const auth = getAuth();
+    const brokenAuth = {
+      ...auth,
+      api: { ...auth.api, signOut: () => Promise.reject(new Error("unavailable")) },
+    } as unknown as typeof auth;
+
+    const { thrown, setCookies } = await runInRequest(cookie, () => destroySession(brokenAuth));
+
+    expect(thrown).toBeUndefined();
+    const [name] = loginCookies.find((value) => value.includes("session_token="))?.split("=") ?? [];
+    expect(setCookies).toEqual([expect.stringMatching(new RegExp(`^${name}=;.*Max-Age=0.*Path=/`))]);
   });
 
   it("DBエラーが起きても、メールアドレスやトークンをログに出さない", async () => {

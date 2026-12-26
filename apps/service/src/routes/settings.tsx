@@ -42,6 +42,9 @@ export const Route = createFileRoute("/settings")({
   },
 });
 
+const DELETED_WITH_PENDING_CLEANUP_MESSAGE =
+  "アカウントを削除しました。一部のデータをまだ削除できていないため、のちほど自動で削除します。またね！";
+
 /** ログイン中に取得したデータをブラウザに残さないよう、ページごと読み込み直してトップへ移動する */
 const leaveToTop = () => window.location.replace("/");
 
@@ -97,8 +100,10 @@ function RouteComponent() {
         </p>
         <SeeyouSoonDrawer
           deleteAccount={deleteAccount}
-          onSuccess={() => {
-            window.alert("アカウントを削除しました。またね！");
+          onSuccess={({ isCleanupPending }) => {
+            window.alert(
+              isCleanupPending ? DELETED_WITH_PENDING_CLEANUP_MESSAGE : "アカウントを削除しました。またね！",
+            );
             leaveToTop();
           }}
         >

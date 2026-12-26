@@ -35,15 +35,18 @@ describe("SeeyouSoonDrawer", () => {
     expect(deleteAccount).not.toHaveBeenCalled();
   });
 
-  it("文言が正しければ退会を実行し、完了を伝える", async () => {
-    deleteAccount.mockResolvedValue({ success: true });
+  it.each([true, false])(
+    "文言が正しければ退会を実行し、残ったデータの有無(%s)と一緒に完了を伝える",
+    async (isCleanupPending) => {
+      deleteAccount.mockResolvedValue({ success: true, isCleanupPending });
 
-    openAndSubmit("またね");
+      openAndSubmit("またね");
 
-    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce());
-    const [options] = deleteAccount.mock.calls[0];
-    expect(options.data.get("confirmation")).toBe("またね");
-  });
+      await waitFor(() => expect(onSuccess).toHaveBeenCalledExactlyOnceWith({ isCleanupPending }));
+      const [options] = deleteAccount.mock.calls[0];
+      expect(options.data.get("confirmation")).toBe("またね");
+    },
+  );
 
   it.each([
     [

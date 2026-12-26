@@ -1,14 +1,14 @@
 import { env } from "cloudflare:workers";
 import * as schema from "@katasu.me/service-db";
 import { redirect } from "@tanstack/react-router";
-import { getRequestHeaders } from "@tanstack/react-start/server";
+import { getRequestHeaders, setCookie } from "@tanstack/react-start/server";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { drizzle } from "drizzle-orm/d1";
 import { nanoid } from "nanoid";
-import { logAuthMessage } from "@/libs/log-error";
+import { logAuthMessage, logError } from "@/libs/log-error";
 import { IS_SIGNUP_PAUSED, SIGNUP_PAUSED_ERROR_CODE, SIGNUP_PAUSED_MESSAGE } from "../constants/signup";
 import { withSafeErrors } from "./safe-adapter";
 
@@ -148,7 +148,17 @@ export async function requireAuth(): Promise<{
 
 /**
  * 現在のセッションを破棄し、ブラウザのセッションCookieを消す
+ *
+ * サーバー側で破棄できなくても、Cookieは必ず期限切れにする
  */
 export async function destroySession(auth: ReturnType<typeof getAuth>): Promise<void> {
-  await auth.api.signOut({ headers: getRequestHeaders() });
+  try {
+    await auth.api.signOut({ headers: getRequestHeaders() });
+  } catch (error) {
+    logError("[auth] セッションの破棄に失敗しました:", error);
+
+    const { name, attributes } = (await auth.$context).authCookies.sessionToken;
+    const { path, domain, secure, httpOnly } = attributes;
+    setCookie(name, "", { path, domain, secure, httpOnly, maxAge: 0 });
+  }
 }

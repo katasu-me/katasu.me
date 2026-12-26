@@ -4,8 +4,17 @@ import { isRedirect } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAuth, requireAuth } from "@/features/auth/libs/auth";
 import { CACHE_KEYS, getCached, invalidateCache } from "@/libs/cache";
+import { runScheduledJobs } from "@/scheduled";
 import { createLoggedInUser } from "../../../../test/google-login";
-import { queryRows, setupPlatform, withBrokenBucket } from "../../../../test/platform";
+import {
+  overrideMethod,
+  queryRows,
+  setupPlatform,
+  withBrokenBucket,
+  withBrokenKV,
+  withEnv,
+  withUndeletableTable,
+} from "../../../../test/platform";
 import { runInRequest } from "../../../../test/server-fn";
 import { deleteAccountFn } from "./delete-account";
 import { updateUserSettingsFn } from "./update-user-settings";
@@ -72,6 +81,7 @@ const deleteAccount = (cookie: string, confirmation = "またね") =>
 
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "log").mockImplementation(() => {});
 });
 
 describe("deleteAccountFn", () => {
@@ -83,7 +93,7 @@ describe("deleteAccountFn", () => {
 
     const { result } = await deleteAccount(cookie);
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, isCleanupPending: false });
     expect(await countRows("leaver")).toEqual({ user: 0, account: 0, session: 0, image: 0, tag: 0, imageTag: 0 });
     expect(await listKeys("leaver")).toEqual([]);
     expect(await countRows("stayer")).toEqual({ user: 1, account: 1, session: 1, image: 1, tag: 1, imageTag: 1 });
@@ -117,36 +127,91 @@ describe("deleteAccountFn", () => {
     expect(await listKeys("typo")).toEqual(keys);
   });
 
+  /** 最初の一覧取得の直後に公開処理が画像を置き、2回目以降の一覧取得の結果を差し替えられるR2 */
+  function createRacingBucket(userId: string, onSecondList: () => void = () => {}) {
+    const bucket = env.IMAGES_R2_BUCKET;
+    let count = 0;
+
+    return overrideMethod(bucket, "list", async (options) => {
+      count++;
+
+      if (count > 1) {
+        onSecondList();
+        return bucket.list(options);
+      }
+
+      const page = await bucket.list(options);
+      await bucket.put(`images/${userId}/late.webp`, "late");
+      return page;
+    });
+  }
+
   it("退会処理の最中に公開された画像も残さない", async () => {
     const cookie = await createActiveUser("racing");
-    const bucket = env.IMAGES_R2_BUCKET;
-    let isPublished = false;
 
-    // 最初の一覧取得の直後に、並行していた公開処理が画像を置いた状態を再現する
-    const racingBucket = new Proxy(bucket, {
-      get: (target, key) =>
-        key === "list"
-          ? async (options: R2ListOptions) => {
-              const page = await target.list(options);
-              if (!isPublished) {
-                isPublished = true;
-                await target.put("images/racing/late.webp", "late");
-              }
-              return page;
-            }
-          : Reflect.get(target, key),
+    const { result } = await withEnv({ IMAGES_R2_BUCKET: createRacingBucket("racing") }, () => deleteAccount(cookie));
+
+    expect(result).toEqual({ success: true, isCleanupPending: false });
+    expect(await listKeys("racing")).toEqual([]);
+  });
+
+  it("退会後に残った画像を消しきれなかったら、そのことを伝え、次の定期実行で回収する", async () => {
+    const cookie = await createActiveUser("late");
+    await createActiveUser("neighbor");
+    const neighborKeys = await listKeys("neighbor");
+    const bucket = createRacingBucket("late", () => {
+      throw new Error("R2 is unavailable");
     });
 
-    Object.assign(env, { IMAGES_R2_BUCKET: racingBucket });
-    try {
-      const { result } = await deleteAccount(cookie);
-      expect(result).toEqual({ success: true });
-    } finally {
-      Object.assign(env, { IMAGES_R2_BUCKET: bucket });
-    }
+    const { result, setCookies } = await withEnv({ IMAGES_R2_BUCKET: bucket }, () => deleteAccount(cookie));
 
-    expect(isPublished).toBe(true);
-    expect(await listKeys("racing")).toEqual([]);
+    expect(result).toEqual({ success: true, isCleanupPending: true });
+    expect(setCookies).toContainEqual(expect.stringMatching(/^better-auth\.session_token=;.*Max-Age=0/));
+    expect(await countRows("late")).toMatchObject({ user: 0, session: 0 });
+    expect(await listKeys("late")).toEqual([
+      "images/late/late.webp",
+      expect.stringMatching(/^pending-account-deletion:late:/),
+    ]);
+
+    await runScheduledJobs();
+
+    expect(await listKeys("late")).toEqual([]);
+    expect(await listKeys("neighbor")).toEqual(neighborKeys);
+  });
+
+  it("退会後にキャッシュを消しきれなかったら、次の定期実行で回収する", async () => {
+    const cookie = await createActiveUser("kv-error");
+
+    const { result } = await withBrokenKV("delete", () => deleteAccount(cookie));
+
+    expect(result).toEqual({ success: true, isCleanupPending: true });
+    expect((await listKeys("kv-error")).some((key) => key.startsWith("cache:"))).toBe(true);
+
+    await runScheduledJobs();
+
+    expect(await listKeys("kv-error")).toEqual([]);
+  });
+
+  it("回収の手がかりを保存できなかったら、何も消さずに退会を中止する", async () => {
+    const cookie = await createActiveUser("no-mark");
+    const keys = await listKeys("no-mark");
+
+    const { result, setCookies } = await withBrokenKV("put", () => deleteAccount(cookie));
+
+    expect(result).toMatchObject({ success: false });
+    expect(setCookies).toEqual([]);
+    expect(await countRows("no-mark")).toMatchObject({ user: 1, session: 1, image: 1 });
+    expect(await listKeys("no-mark")).toEqual(keys);
+  });
+
+  it("DBの削除に失敗したら退会を中止し、回収の対象にも残さない", async () => {
+    const cookie = await createActiveUser("db-error");
+
+    const { result } = await withUndeletableTable("user", () => deleteAccount(cookie));
+
+    expect(result).toMatchObject({ success: false });
+    expect(await countRows("db-error")).toMatchObject({ user: 1, session: 1, image: 1 });
+    expect((await listKeys("db-error")).filter((key) => key.startsWith("pending-"))).toEqual([]);
   });
 
   it("画像を削除できなかったら退会を完了させず、ログインしたままやり直せる", async () => {
@@ -156,11 +221,12 @@ describe("deleteAccountFn", () => {
 
     expect(failed.result).toMatchObject({ success: false });
     expect(failed.setCookies).toEqual([]);
-    expect(await countRows("retry")).toMatchObject({ user: 1, session: 1 });
+    expect(await countRows("retry")).toMatchObject({ user: 1, session: 1, image: 1 });
+    expect((await listKeys("retry")).filter((key) => key.startsWith("pending-"))).toEqual([]);
 
     const retried = await deleteAccount(cookie);
 
-    expect(retried.result).toEqual({ success: true });
+    expect(retried.result).toEqual({ success: true, isCleanupPending: false });
     expect(await listKeys("retry")).toEqual([]);
   });
 });

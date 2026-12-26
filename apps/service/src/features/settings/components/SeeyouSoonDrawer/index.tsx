@@ -10,7 +10,7 @@ const DELETE_FAILED_MESSAGE = "アカウントの削除に失敗しました。�
 
 type Props = PropsWithChildren<{
   deleteAccount: (options: { data: FormData }) => Promise<DeleteAccountResult>;
-  onSuccess: () => void;
+  onSuccess: (result: { isCleanupPending: boolean }) => void;
 }>;
 
 export default function SeeyouSoonDrawer({ deleteAccount, onSuccess, children }: Props) {
@@ -52,7 +52,7 @@ export default function SeeyouSoonDrawer({ deleteAccount, onSuccess, children }:
       const result = await deleteAccount({ data: formData });
 
       if (result.success) {
-        onSuccess();
+        onSuccess({ isCleanupPending: result.isCleanupPending });
         return;
       }
 

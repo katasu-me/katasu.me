@@ -4,14 +4,21 @@ import { createServerFn } from "@tanstack/react-start";
 import * as v from "valibot";
 import { ERROR_MESSAGE } from "@/constants/error";
 import { destroySession, requireAuth } from "@/features/auth/libs/auth";
-import { deleteUserCaches } from "@/libs/cache";
 import { logError } from "@/libs/log-error";
 import { deleteUserDataFromR2 } from "@/libs/r2";
+import {
+  cancelAccountDeletionMark,
+  clearAccountDeletionMark,
+  deleteAccountLeftovers,
+  markAccountDeletion,
+} from "../libs/account-deletion";
 import { deleteAccountSchema } from "../schemas/delete-account";
 
 export type DeleteAccountResult =
   | {
       success: true;
+      /** アカウントは削除済みで、残ったデータの削除を定期実行で再試行する状態 */
+      isCleanupPending: boolean;
     }
   | {
       success: false;
@@ -50,6 +57,19 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
       };
     }
 
+    // 途中で止まっても残ったデータを回収できるよう、何かを消す前に目印を残す
+    let mark: string;
+    try {
+      mark = await markAccountDeletion(userId);
+    } catch (error) {
+      logError("[settings] 退会の目印を保存できませんでした:", error);
+
+      return {
+        success: false,
+        error: "アカウントの削除に失敗しました",
+      };
+    }
+
     try {
       await deleteUserDataFromR2(env.IMAGES_R2_BUCKET, userId);
 
@@ -57,6 +77,7 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
 
       if (!deleteResult.success) {
         logError("[settings] ユーザー削除に失敗しました:", deleteResult.error);
+        await cancelAccountDeletionMark(mark, userId);
 
         return {
           success: false,
@@ -65,6 +86,7 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
       }
     } catch (error) {
       logError("[settings] アカウント削除中にエラーが発生しました:", error);
+      await cancelAccountDeletionMark(mark, userId);
 
       return {
         success: false,
@@ -72,21 +94,28 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
       };
     }
 
-    // ユーザーは削除済みでやり直せないため、ここから先の失敗はログに残して成功として扱う
-    const cleanupResults = await Promise.allSettled([
-      // 削除と並行して公開処理が置いた画像を回収する
-      deleteUserDataFromR2(env.IMAGES_R2_BUCKET, userId),
-      deleteUserCaches(env.CACHE_KV, userId),
+    const [cleanupResult] = await Promise.allSettled([
+      // 削除と並行して公開処理が置いた画像も、ここで回収する
+      deleteAccountLeftovers(userId),
       destroySession(auth),
     ]);
 
-    for (const result of cleanupResults) {
-      if (result.status === "rejected") {
-        logError("[settings] アカウント削除後の後片付けに失敗しました:", result.reason);
-      }
+    if (cleanupResult.status === "rejected") {
+      logError(
+        "[settings] アカウントは削除済みですが、残ったデータを削除できませんでした（定期実行で再試行します）:",
+        cleanupResult.reason,
+      );
+
+      return {
+        success: true,
+        isCleanupPending: true,
+      };
     }
+
+    await clearAccountDeletionMark(mark);
 
     return {
       success: true,
+      isCleanupPending: false,
     };
   });

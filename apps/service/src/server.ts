@@ -1,7 +1,7 @@
 import serverEntry from "@tanstack/react-start/server-entry";
-import { cleanupExpiredAuthRecords } from "@/features/auth/libs/cleanup";
 import { handleUploadQueue } from "@/features/image-upload/queue/handler";
 import type { UploadJobMessage } from "@/types/upload";
+import { runScheduledJobs } from "./scheduled";
 
 export default {
   fetch: serverEntry.fetch as ExportedHandlerFetchHandler,
@@ -11,8 +11,8 @@ export default {
     await handleUploadQueue(batch);
   },
 
-  // 期限切れのセッションなどを1日1回削除する（実行時刻はwrangler設定のcrons）
+  // 期限切れのセッションの削除と、退会の後片付けの再試行を1日1回行う
   async scheduled(): Promise<void> {
-    await cleanupExpiredAuthRecords();
+    await runScheduledJobs();
   },
 };

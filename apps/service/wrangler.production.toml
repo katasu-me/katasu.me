@@ -16,7 +16,7 @@ preview_urls = false
 enabled = true
 invocation_logs = false
 
-# 期限切れのセッションなどを毎日 03:00 (JST) に削除する
+# 期限切れのセッションの削除と、退会の後片付けの再試行を毎日 03:00 (JST) に行う
 [triggers]
 crons = ["0 18 * * *"]
 
