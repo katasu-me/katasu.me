@@ -14,7 +14,7 @@ import {
 } from "@/libs/r2";
 import type { UploadJobMessage } from "@/types/upload";
 import { UPLOAD_ERROR_MESSAGE } from "../constants/error";
-import { type SanitizedImage, sanitizeImage } from "../libs/image";
+import { type SanitizedImage, sanitizeImage, TooManyPixelsError } from "../libs/image";
 import { checkUploadLimit } from "../libs/upload-limit";
 import { deleteTempImageServerSchema, uploadTempImageServerSchema } from "../schemas/upload";
 
@@ -86,7 +86,10 @@ export const uploadTempFn = createServerFn({ method: "POST" })
 
       return {
         success: false,
-        error: UPLOAD_ERROR_MESSAGE.IMAGE_CONVERSION_FAILED,
+        error:
+          error instanceof TooManyPixelsError
+            ? UPLOAD_ERROR_MESSAGE.IMAGE_TOO_MANY_PIXELS
+            : UPLOAD_ERROR_MESSAGE.IMAGE_CONVERSION_FAILED,
       };
     }
 

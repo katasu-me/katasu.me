@@ -1,7 +1,7 @@
 import { imageSize } from "image-size";
 import { type OptimizeParams, optimizeImageExt } from "wasm-image-optimization";
 import type { ImageDimensions } from "@/types/image";
-import { IMAGE_MAX_SIZE } from "../constants/image";
+import { IMAGE_MAX_SIZE, MAX_DECODE_PIXELS } from "../constants/image";
 
 /** WebP変換時のデフォルト画質 */
 const DEFAULT_QUALITY = 80;
@@ -37,6 +37,11 @@ export type SanitizedImage = {
   data: Uint8Array<ArrayBuffer>;
   contentType: "image/jpeg" | "image/png";
 } & ImageDimensions;
+
+/** 画素数が多すぎて、安全にデコードできない画像 */
+export class TooManyPixelsError extends Error {
+  override name = "TooManyPixelsError";
+}
 
 type GenerateImageOptions = {
   originalWidth: number;
@@ -123,6 +128,59 @@ export function getImageDimensions(imageData: ArrayBuffer): ImageDimensions {
 }
 
 /**
+ * JPEGのデコーダーが実際に読む寸法を取得する
+ *
+ * image-sizeは算術符号化などのフレーム（SOF3以降）を読み飛ばし、後ろに置かれた偽の寸法を返すことがある。
+ * 確保されるメモリを正しく見積もるため、libjpegと同じ規則でマーカーをたどり、最初のフレームの寸法を読む
+ * @see https://www.w3.org/Graphics/JPEG/itu-t81.pdf (B.1.1)
+ */
+function getJpegFrameDimensions(bytes: Uint8Array): ImageDimensions {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let offset = 2; // 先頭のSOI
+
+  while (offset < bytes.length) {
+    // マーカーは「0xFF（連続可）+ 0x00以外」。それ以外のバイトは読み飛ばされる
+    if (bytes[offset] !== 0xff || bytes[offset + 1] === 0x00 || bytes[offset + 1] === 0xff) {
+      offset++;
+      continue;
+    }
+
+    const marker = bytes[offset + 1];
+    offset += 2;
+
+    // SOF0〜SOF15（DHT・JPG・DACを除く）
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+      return { width: view.getUint16(offset + 5), height: view.getUint16(offset + 3) };
+    }
+
+    // フレームより先に画像データや終端が来るものは壊れている
+    if ([0xd8, 0xd9, 0xda].includes(marker)) {
+      break;
+    }
+
+    // TEMとRSTは長さを持たない
+    const hasLength = marker !== 0x01 && !(marker >= 0xd0 && marker <= 0xd7);
+    offset += hasLength ? view.getUint16(offset) : 0;
+  }
+
+  throw new Error("JPEGのフレームが見つかりません");
+}
+
+/**
+ * デコードしてもメモリを使い切らない画素数かを、ヘッダーだけを読んで確認する
+ *
+ * 小さなファイルでも展開後に巨大になる画像があるため、デコードの前に呼ぶ
+ */
+function assertDecodable(bytes: Uint8Array): void {
+  const { type, ...dimensions } = imageSize(bytes);
+  const { width, height } = type === "jpg" ? getJpegFrameDimensions(bytes) : dimensions;
+
+  if (width * height > MAX_DECODE_PIXELS) {
+    throw new TooManyPixelsError(`画素数が多すぎます: ${width}x${height}`);
+  }
+}
+
+/**
  * WebPが透過情報を持つかどうかをヘッダーから判定する
  * @see https://developers.google.com/speed/webp/docs/riff_container
  */
@@ -169,12 +227,15 @@ function pickSanitizedFormat(bytes: Uint8Array): "jpeg" | "png" {
  *
  * @param imageData 画像データ
  * @returns メタデータを除去した画像（最大辺長はIMAGE_MAX_SIZE以下）
+ * @throws {TooManyPixelsError} 画素数がMAX_DECODE_PIXELSを超える場合
  */
 export async function sanitizeImage(imageData: ArrayBuffer): Promise<SanitizedImage> {
   const bytes = new Uint8Array(imageData);
   const format = pickSanitizedFormat(bytes);
   // 変換ライブラリは回転前の向きで寸法を解釈するため、getImageDimensions() の入れ替え後の値は使わない
   const { width, height } = imageSize(bytes);
+
+  assertDecodable(bytes);
 
   const result = await optimizeImageExt({
     format,

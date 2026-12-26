@@ -1,15 +1,23 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import {
+  createDisguisedHugeJpeg,
   createJpegWithGps,
   createPng,
+  createPngHeader,
   createWebpWithExif,
   hasMetadata,
   RED,
   readPixel,
   TRANSPARENT,
 } from "../../../../test/image";
-import { generateAvatarImage, generateImageVariants, getImageDimensions, sanitizeImage } from "./image";
+import {
+  generateAvatarImage,
+  generateImageVariants,
+  getImageDimensions,
+  sanitizeImage,
+  TooManyPixelsError,
+} from "./image";
 
 const isRed = ([r, , b]: number[]) => r > 150 && b < 100;
 const isBlue = ([r, , b]: number[]) => b > 150 && r < 100;
@@ -94,6 +102,29 @@ describe("sanitizeImage", () => {
     const sanitized = await sanitizeImage(original.buffer);
 
     expect(sanitized).toMatchObject({ width: 2048, height: 1024 });
+  });
+
+  it("1200万画素の写真は受け付け、それを超える画像はデコードせずに拒否する", async () => {
+    const photo = createPng(4032, 3024, () => RED);
+    expect(await sanitizeImage(photo.buffer)).toMatchObject({ width: 2048, height: 1536 });
+
+    await expect(sanitizeImage(createPngHeader(4097, 3072).buffer)).rejects.toThrow(TooManyPixelsError);
+    await expect(sanitizeImage(createPngHeader(1, 4096 * 3072 + 1).buffer)).rejects.toThrow(TooManyPixelsError);
+  });
+
+  it("ヘッダーで実際より小さい寸法を名乗るWebPは、画素数制限をすり抜けさせず拒否する", async () => {
+    const webp = await createWebpWithExif(64, 64, { isTransparent: false });
+    webp.set([0, 0, 0, 0, 0, 0], 24); // VP8Xのキャンバスを1x1に書き換える
+    expect(getImageDimensions(webp.buffer)).toEqual({ width: 1, height: 1 });
+
+    await expect(sanitizeImage(webp.buffer)).rejects.toThrow();
+  });
+
+  it("寸法を読むライブラリをだまして小さく見せたJPEGも、デコードせずに拒否する", async () => {
+    const jpeg = await createDisguisedHugeJpeg(20_000);
+    expect(getImageDimensions(jpeg.buffer)).toEqual({ width: 8, height: 8 });
+
+    await expect(sanitizeImage(jpeg.buffer)).rejects.toThrow(TooManyPixelsError);
   });
 
   it("画像として読めないデータは拒否する", async () => {

@@ -78,6 +78,44 @@ export function createPng(
   );
 }
 
+/**
+ * 実際の寸法を巨大に書き換えたうえで、寸法を読むライブラリには8x8に見えるよう細工したJPEG
+ *
+ * フレームを算術符号化（SOF9）と名乗らせ、画像データの先頭に偽のフレーム（SOF0）を置く
+ */
+export async function createDisguisedHugeJpeg(size: number): Promise<Uint8Array<ArrayBuffer>> {
+  const jpeg = await createJpegWithGps(64, 32);
+  const view = new DataView(jpeg.buffer);
+  const findSegment = (marker: number) => {
+    let offset = 2;
+    while (jpeg[offset + 1] !== marker) {
+      offset += 2 + view.getUint16(offset + 2);
+    }
+    return offset;
+  };
+
+  const frameOffset = findSegment(0xc0);
+  jpeg[frameOffset + 1] = 0xc9;
+  view.setUint16(frameOffset + 5, size);
+  view.setUint16(frameOffset + 7, size);
+
+  const scanOffset = findSegment(0xda);
+  const dataOffset = scanOffset + 2 + view.getUint16(scanOffset + 2);
+  const fakeFrame = Uint8Array.from([0xff, 0xc0, 0, 17, 8, 0, 8, 0, 8, 3, 1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0]);
+
+  return concat(jpeg.subarray(0, dataOffset), fakeFrame, jpeg.subarray(dataOffset));
+}
+
+/** 寸法だけを名乗るPNG（画素データは空） */
+export function createPngHeader(width: number, height: number): Uint8Array<ArrayBuffer> {
+  return concat(
+    "\x89PNG\r\n\x1a\n",
+    pngChunk("IHDR", concat(uint(width, 4), uint(height, 4), Uint8Array.from([8, 6, 0, 0, 0]))),
+    pngChunk("IDAT", deflateSync(new Uint8Array())),
+    pngChunk("IEND", new Uint8Array()),
+  );
+}
+
 export const RED: Rgba = [220, 20, 20, 255];
 export const BLUE: Rgba = [20, 20, 220, 255];
 export const TRANSPARENT: Rgba = [0, 0, 0, 0];

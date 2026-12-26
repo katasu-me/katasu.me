@@ -6,9 +6,10 @@ import { deleteImageFn } from "@/features/image-delete/server-fn/delete-image";
 import { deleteAccountFn } from "@/features/settings/server-fn/delete-account";
 import type { UploadJobMessage } from "@/types/upload";
 import { createLoggedInUser } from "../../../test/google-login";
-import { createJpegWithGps, hasMetadata } from "../../../test/image";
-import { queryRows, setupPlatform } from "../../../test/platform";
+import { createJpegWithGps, createPngHeader, hasMetadata } from "../../../test/image";
+import { queryRows, setupPlatform, withBrokenBucket } from "../../../test/platform";
 import { runInRequest } from "../../../test/server-fn";
+import { UPLOAD_ERROR_MESSAGE } from "./constants/error";
 import { handleUploadQueue } from "./queue/handler";
 import { uploadFn } from "./server-fn/upload";
 import { uploadTempFn } from "./server-fn/upload-temp";
@@ -148,6 +149,37 @@ describe("画像の投稿", () => {
     expect(sentImages).toEqual([]);
     expect(await readObjects(env.IMAGES_R2_BUCKET)).toEqual([]);
     expect(await readObjects(env.TEMP_R2_BUCKET)).toEqual([]);
+  });
+
+  it("公開した直後の回収に失敗しても、リトライで公開画像を消す", async () => {
+    const cookie = await createLoggedInUser(getAuth(), "cleanup-retry");
+    const imageId = await uploadTemp(cookie, await createJpegWithGps(64, 32));
+    await publish(cookie, imageId);
+    const job: UploadJobMessage = { type: "publish", imageId, userId: "cleanup-retry" };
+    stubModeration(() => queryRows("DELETE FROM image WHERE id = ?", imageId));
+
+    const failed = await withBrokenBucket("delete", () => runQueue(job));
+
+    expect(failed.retry).toHaveBeenCalledOnce();
+    expect(await readObjects(env.IMAGES_R2_BUCKET)).toHaveLength(2);
+
+    const retried = await runQueue(job);
+
+    expect(retried.ack).toHaveBeenCalledOnce();
+    expect(await readObjects(env.IMAGES_R2_BUCKET)).toEqual([]);
+    expect(await readObjects(env.TEMP_R2_BUCKET)).toEqual([]);
+  });
+
+  it("展開すると巨大になる画像は、保存も違反判定への送信もせずに理由を返す", async () => {
+    const cookie = await createLoggedInUser(getAuth(), "bomb");
+    const formData = new FormData();
+    formData.append("file", new File([createPngHeader(20_000, 20_000)], "bomb.png", { type: "image/png" }));
+
+    const { result } = await runInRequest(cookie, () => uploadTempFn({ data: formData }));
+
+    expect(result).toEqual({ success: false, error: UPLOAD_ERROR_MESSAGE.IMAGE_TOO_MANY_PIXELS });
+    expect(await readObjects(env.TEMP_R2_BUCKET)).toEqual([]);
+    expect(sendQueue).not.toHaveBeenCalled();
   });
 
   it("投稿処理の途中で退会したら、後から置かれた画像も残さない", async () => {
