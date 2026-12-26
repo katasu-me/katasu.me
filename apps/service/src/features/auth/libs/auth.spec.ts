@@ -89,6 +89,26 @@ describe("getAuth", () => {
     expect(await selectSessions("existing")).toHaveLength(2);
   });
 
+  it("保存済みのトークンを一括で消した後のユーザーも、これまで通りログインでき、トークンは空のまま", async () => {
+    const profile = await createExistingUser("cleared");
+    await queryRows(
+      `UPDATE account SET accessToken = NULL, refreshToken = NULL, idToken = NULL,
+        accessTokenExpiresAt = NULL, refreshTokenExpiresAt = NULL WHERE userId = 'cleared'`,
+    );
+    expect(await selectTokens("cleared")).toEqual([EMPTY_TOKENS]);
+
+    for (let i = 0; i < 3; i++) {
+      const { location, cookie } = await loginWithGoogle(getAuth(), profile);
+      const response = await getAuth().handler(createAuthRequest("/get-session", { cookie }));
+
+      expect(location).toBe("/api/auth/redirect");
+      expect(await response.json()).toMatchObject({ user: { id: "cleared" } });
+      expect(await selectTokens("cleared")).toEqual([EMPTY_TOKENS]);
+    }
+
+    expect(await queryRows("SELECT id FROM user WHERE email = ?", profile.email)).toEqual([{ id: "cleared" }]);
+  });
+
   it("新規登録の再開後も、トークンと接続元の情報を保存せずに登録できる", async () => {
     signup.isPaused = false;
 
