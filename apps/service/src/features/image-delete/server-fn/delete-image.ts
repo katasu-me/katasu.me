@@ -5,6 +5,7 @@ import { object, string } from "valibot";
 import { ERROR_MESSAGE } from "@/constants/error";
 import { requireAuth } from "@/features/auth/libs/auth";
 import { CACHE_KEYS, invalidateCaches } from "@/libs/cache";
+import { logError } from "@/libs/log-error";
 import { deleteImageFromR2 } from "@/libs/r2";
 
 const DeleteImageInputSchema = object({
@@ -25,11 +26,10 @@ export const deleteImageFn = createServerFn({ method: "POST" })
   .validator(DeleteImageInputSchema)
   .handler(async ({ data }): Promise<DeleteImageResult> => {
     const { imageId } = data;
+    const { session } = await requireAuth();
+    const userId = session.user.id;
 
     try {
-      const { session } = await requireAuth();
-      const userId = session.user.id;
-
       const { success: rateLimitSuccess } = await env.ACTIONS_RATE_LIMITER.limit({
         key: `delete:${userId}`,
       });
@@ -45,7 +45,7 @@ export const deleteImageFn = createServerFn({ method: "POST" })
       const deleteResult = await deleteImage(env.DB, imageId, userId);
 
       if (!deleteResult.success) {
-        console.error("[delete] DBから画像を削除できませんでした:", deleteResult.error);
+        logError("[delete] DBから画像を削除できませんでした:", deleteResult.error);
         return {
           success: false,
           error: deleteResult.error.message,
@@ -56,11 +56,11 @@ export const deleteImageFn = createServerFn({ method: "POST" })
       try {
         await deleteImageFromR2(env.IMAGES_R2_BUCKET, userId, imageId);
       } catch (error) {
-        console.error("[delete] R2から画像を削除できませんでした:", error);
+        logError("[delete] R2から画像を削除できませんでした:", error);
 
         return {
           success: false,
-          error: error instanceof Error ? error.message : "不明なエラーでR2からの削除に失敗しました",
+          error: "画像ファイルの削除に失敗しました",
         };
       }
 
@@ -72,11 +72,11 @@ export const deleteImageFn = createServerFn({ method: "POST" })
         redirectTo: `/user/${userId}`,
       };
     } catch (error) {
-      console.error("[delete] 画像の削除に失敗しました:", error);
+      logError("[delete] 画像の削除に失敗しました:", error);
 
       return {
         success: false,
-        error: error instanceof Error ? error.message : "画像の削除に失敗しました",
+        error: "画像の削除に失敗しました",
       };
     }
   });

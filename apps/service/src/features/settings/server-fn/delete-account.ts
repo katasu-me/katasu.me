@@ -3,12 +3,13 @@ import { deleteUser } from "@katasu.me/service-db";
 import { createServerFn } from "@tanstack/react-start";
 import * as v from "valibot";
 import { ERROR_MESSAGE } from "@/constants/error";
-import { requireAuth } from "@/features/auth/libs/auth";
-import { CACHE_KEYS, invalidateCache } from "@/libs/cache";
+import { destroySession, requireAuth } from "@/features/auth/libs/auth";
+import { deleteUserCaches } from "@/libs/cache";
+import { logError } from "@/libs/log-error";
 import { deleteUserDataFromR2 } from "@/libs/r2";
 import { deleteAccountSchema } from "../schemas/delete-account";
 
-type DeleteAccountResult =
+export type DeleteAccountResult =
   | {
       success: true;
     }
@@ -35,10 +36,11 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
     return result.output;
   })
   .handler(async (): Promise<DeleteAccountResult> => {
-    const { session } = await requireAuth();
+    const { auth, session } = await requireAuth();
+    const userId = session.user.id;
 
     const { success: rateLimitSuccess } = await env.ACTIONS_RATE_LIMITER.limit({
-      key: `delete-account:${session.user.id}`,
+      key: `delete-account:${userId}`,
     });
 
     if (!rateLimitSuccess) {
@@ -49,31 +51,42 @@ export const deleteAccountFn = createServerFn({ method: "POST" })
     }
 
     try {
-      await deleteUserDataFromR2(env.IMAGES_R2_BUCKET, session.user.id);
+      await deleteUserDataFromR2(env.IMAGES_R2_BUCKET, userId);
 
-      const deleteResult = await deleteUser(env.DB, session.user.id);
+      const deleteResult = await deleteUser(env.DB, userId);
 
       if (!deleteResult.success) {
-        console.error("[settings] ユーザー削除に失敗しました:", deleteResult.error);
+        logError("[settings] ユーザー削除に失敗しました:", deleteResult.error);
 
         return {
           success: false,
           error: "アカウントの削除に失敗しました",
         };
       }
-
-      // KVのキャッシュを無効化
-      await invalidateCache(env.CACHE_KV, CACHE_KEYS.user(session.user.id));
-
-      return {
-        success: true,
-      };
     } catch (error) {
-      console.error("[settings] アカウント削除中にエラーが発生しました:", error);
+      logError("[settings] アカウント削除中にエラーが発生しました:", error);
 
       return {
         success: false,
         error: "アカウントの削除中にエラーが発生しました",
       };
     }
+
+    // ユーザーは削除済みでやり直せないため、ここから先の失敗はログに残して成功として扱う
+    const cleanupResults = await Promise.allSettled([
+      // 削除と並行して公開処理が置いた画像を回収する
+      deleteUserDataFromR2(env.IMAGES_R2_BUCKET, userId),
+      deleteUserCaches(env.CACHE_KV, userId),
+      destroySession(auth),
+    ]);
+
+    for (const result of cleanupResults) {
+      if (result.status === "rejected") {
+        logError("[settings] アカウント削除後の後片付けに失敗しました:", result.reason);
+      }
+    }
+
+    return {
+      success: true,
+    };
   });

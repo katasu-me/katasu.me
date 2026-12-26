@@ -1,4 +1,4 @@
-import type { ImageVariants } from "@/features/image-upload/libs/image";
+import type { ImageVariants, SanitizedImage } from "@/features/image-upload/libs/image";
 import type { ModerationMarker } from "@/types/upload";
 
 type UploadAvatarImageOptions = {
@@ -9,13 +9,9 @@ type UploadAvatarImageOptions = {
 
 type UploadTempImageOptions = {
   imageId: string;
-  file: File;
-  /** 投稿確定時に所有権・寸法を検証するためのメタデータ */
-  metadata: {
-    userId: string;
-    width: number;
-    height: number;
-  };
+  /** メタデータ（EXIF・位置情報など）を除去済みの画像 */
+  image: SanitizedImage;
+  userId: string;
 };
 
 export type TempImageMetadata = {
@@ -139,21 +135,36 @@ export async function deleteImageFromR2(r2: R2Bucket, userId: string, imageId: s
 }
 
 /**
+ * R2からアバター画像を削除
+ * @param r2 R2バケットインスタンス
+ * @param userId ユーザーID
+ */
+export async function deleteAvatarFromR2(r2: R2Bucket, userId: string): Promise<void> {
+  await r2.delete(generateR2Key("avatar", userId));
+}
+
+/**
  * R2からユーザーの全データを削除
  * @param r2 R2バケットインスタンス
  * @param userId ユーザーID
  */
 export async function deleteUserDataFromR2(r2: R2Bucket, userId: string): Promise<void> {
-  const safeUserId = sanitizePathComponent(userId);
+  const prefix = `images/${sanitizePathComponent(userId)}/`;
 
-  const avatarKey = `avatars/${safeUserId}`;
-  const imagesPrefix = `images/${safeUserId}/`;
+  await deleteAvatarFromR2(r2, userId);
 
-  const [, imagesList] = await Promise.all([r2.delete(avatarKey), r2.list({ prefix: imagesPrefix })]);
+  let cursor: string | undefined;
 
-  if (imagesList.objects.length > 0) {
-    return r2.delete(imagesList.objects.map(({ key }) => key));
-  }
+  // 一覧は1回で最大1000件しか返らないため、最後のページまで辿る
+  do {
+    const page = await r2.list({ prefix, cursor });
+
+    if (page.objects.length > 0) {
+      await r2.delete(page.objects.map(({ key }) => key));
+    }
+
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor);
 }
 
 /**
@@ -165,14 +176,15 @@ export async function uploadTempImage(r2: R2Bucket, options: UploadTempImageOpti
   const safeTempId = sanitizePathComponent(options.imageId);
 
   try {
-    await r2.put(safeTempId, options.file, {
+    await r2.put(safeTempId, options.image.data, {
       httpMetadata: {
-        contentType: options.file.type,
+        contentType: options.image.contentType,
       },
+      // 投稿確定時に所有権・寸法を検証するために使う
       customMetadata: {
-        userId: options.metadata.userId,
-        width: String(options.metadata.width),
-        height: String(options.metadata.height),
+        userId: options.userId,
+        width: String(options.image.width),
+        height: String(options.image.height),
       },
     });
   } catch (error) {

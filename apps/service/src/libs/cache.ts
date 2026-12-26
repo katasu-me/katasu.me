@@ -1,5 +1,9 @@
+import { logError } from "@/libs/log-error";
+
 const isDev = import.meta.env.MODE === "development";
 const DEFAULT_TTL = 60 * 60 * 24; // 24時間
+/** バージョンが本体より先に消えると古いキャッシュを見分けられないため、本体より長く残す */
+const VERSION_TTL = DEFAULT_TTL * 2;
 
 type CachedData<T> = {
   data: T;
@@ -29,6 +33,9 @@ export const CACHE_KEYS = {
   /** ユーザーのタグ一覧（名前順） */
   userTagsByName: (userId: string) => `cache:tags:user:${userId}:name`,
 } as const;
+
+/** ユーザーに紐づくキャッシュキーをすべて取得する */
+export const getUserCacheKeys = (userId: string) => Object.values(CACHE_KEYS).map((toKey) => toKey(userId));
 
 /**
  * キャッシュのバージョンキーを生成
@@ -99,7 +106,7 @@ export async function getCached<T>(
     return freshData;
   } catch (error) {
     // エラー時はDBから直接取得
-    console.error("Cache error:", error);
+    logError("Cache error:", error);
     return await fetchFn();
   }
 }
@@ -119,9 +126,9 @@ export async function invalidateCache(kv: KVNamespace, key: string): Promise<voi
     }
 
     // 新しいバージョンを書き込み、古いキャッシュを削除
-    await Promise.all([kv.put(vKey, newVersion), kv.delete(key)]);
+    await Promise.all([kv.put(vKey, newVersion, { expirationTtl: VERSION_TTL }), kv.delete(key)]);
   } catch (error) {
-    console.error("Cache invalidation error:", error);
+    logError("Cache invalidation error:", error);
   }
 }
 
@@ -132,4 +139,16 @@ export async function invalidateCache(kv: KVNamespace, key: string): Promise<voi
  */
 export async function invalidateCaches(kv: KVNamespace, keys: string[]): Promise<void> {
   await Promise.all(keys.map((key) => invalidateCache(kv, key)));
+}
+
+/**
+ * ユーザーに紐づくキャッシュを、バージョンも含めて削除する（退会時用）
+ *
+ * キー名にuserIdが含まれるため、無効化（バージョンの書き換え）ではなくキーごと消す
+ *
+ * @param kv KV Namespace
+ * @param userId ユーザーID
+ */
+export async function deleteUserCaches(kv: KVNamespace, userId: string): Promise<void> {
+  await Promise.all(getUserCacheKeys(userId).flatMap((key) => [kv.delete(key), kv.delete(versionKey(key))]));
 }

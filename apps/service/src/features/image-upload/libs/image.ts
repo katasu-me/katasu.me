@@ -12,6 +12,17 @@ const AVATAR_SIZE = 400;
 /** サムネイルの最大サイズ */
 const THUMBNAIL_MAX_SIZE = 500;
 
+/**
+ * メタデータ除去時のJPEG画質
+ *
+ * 公開時にもう一度WebP（q80）へ変換されるため、二重の劣化が見えない画質にする。
+ * 2048pxの写真では、WebP q80へ直接変換した場合との差が0.1dB以下だった（WebP q90を挟むと0.7〜0.8dB悪化）
+ */
+const SANITIZE_JPEG_QUALITY = 95;
+
+/** 回転を伴うEXIF orientationの値（反転だけの2と4は含まない） */
+const ROTATED_ORIENTATIONS = [3, 5, 6, 7, 8];
+
 /** 許容される最大アスペクト比（縦:横 または 横:縦） */
 export const MAX_ASPECT_RATIO = 4;
 
@@ -20,6 +31,12 @@ export type ImageVariants = {
   original: ArrayBuffer;
   thumbnail: ArrayBuffer;
 };
+
+/** メタデータを除去した画像 */
+export type SanitizedImage = {
+  data: Uint8Array<ArrayBuffer>;
+  contentType: "image/jpeg" | "image/png";
+} & ImageDimensions;
 
 type GenerateImageOptions = {
   originalWidth: number;
@@ -103,6 +120,78 @@ export function getImageDimensions(imageData: ArrayBuffer): ImageDimensions {
   const height = needsSwap ? dimensions.width : dimensions.height;
 
   return { width, height };
+}
+
+/**
+ * WebPが透過情報を持つかどうかをヘッダーから判定する
+ * @see https://developers.google.com/speed/webp/docs/riff_container
+ */
+function hasWebpAlpha(bytes: Uint8Array): boolean {
+  const chunkType = String.fromCharCode(...bytes.subarray(12, 16));
+
+  switch (chunkType) {
+    case "VP8X":
+      return (bytes[20] & 0x10) !== 0;
+    case "VP8L":
+      return (bytes[24] & 0x10) !== 0;
+    default:
+      return false;
+  }
+}
+
+/**
+ * 再エンコード先の形式を、実際のバイト列から決める
+ *
+ * 透過を持ちうる画像は可逆のPNG、それ以外は軽いJPEGにする。
+ * 回転を伴うJPEGは、変換ライブラリが端に最大2pxの透明な余白を付けることがあり、
+ * JPEGにすると黒い線になるためPNGにする
+ */
+function pickSanitizedFormat(bytes: Uint8Array): "jpeg" | "png" {
+  const { type, orientation = 1 } = imageSize(bytes);
+
+  switch (type) {
+    case "jpg":
+      return ROTATED_ORIENTATIONS.includes(orientation) ? "png" : "jpeg";
+    case "png":
+      return "png";
+    case "webp":
+      return hasWebpAlpha(bytes) ? "png" : "jpeg";
+    default:
+      throw new Error("未対応の画像形式です");
+  }
+}
+
+/**
+ * 画像を再エンコードして、EXIF・位置情報などのメタデータを取り除く
+ *
+ * ピクセルだけを取り出して作り直すため、未知のメタデータも残らない。
+ * 向き（EXIF orientation）は除去前に画像へ反映される
+ *
+ * @param imageData 画像データ
+ * @returns メタデータを除去した画像（最大辺長はIMAGE_MAX_SIZE以下）
+ */
+export async function sanitizeImage(imageData: ArrayBuffer): Promise<SanitizedImage> {
+  const bytes = new Uint8Array(imageData);
+  const format = pickSanitizedFormat(bytes);
+  // 変換ライブラリは回転前の向きで寸法を解釈するため、getImageDimensions() の入れ替え後の値は使わない
+  const { width, height } = imageSize(bytes);
+
+  const result = await optimizeImageExt({
+    format,
+    image: imageData,
+    width: Math.min(width, IMAGE_MAX_SIZE),
+    height: Math.min(height, IMAGE_MAX_SIZE),
+    quality: SANITIZE_JPEG_QUALITY,
+  });
+
+  if (!result) {
+    throw new Error("画像の変換に失敗しました");
+  }
+
+  // Uint8Array.from() で作られた専用のバッファなので、余分なバイトは含まない
+  const data = result.data as Uint8Array<ArrayBuffer>;
+
+  return { data, contentType: `image/${format}`, ...getImageDimensions(data.buffer) };
 }
 
 /**

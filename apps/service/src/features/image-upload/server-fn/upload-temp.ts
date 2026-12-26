@@ -4,6 +4,7 @@ import { nanoid } from "nanoid";
 import * as v from "valibot";
 import { ERROR_MESSAGE } from "@/constants/error";
 import { requireAuth } from "@/features/auth/libs/auth";
+import { logError } from "@/libs/log-error";
 import {
   deleteModerationMarker,
   deleteTempImage,
@@ -13,7 +14,7 @@ import {
 } from "@/libs/r2";
 import type { UploadJobMessage } from "@/types/upload";
 import { UPLOAD_ERROR_MESSAGE } from "../constants/error";
-import { getImageDimensions } from "../libs/image";
+import { type SanitizedImage, sanitizeImage } from "../libs/image";
 import { checkUploadLimit } from "../libs/upload-limit";
 import { deleteTempImageServerSchema, uploadTempImageServerSchema } from "../schemas/upload";
 
@@ -75,13 +76,13 @@ export const uploadTempFn = createServerFn({ method: "POST" })
       };
     }
 
-    // クライアントの申告値は信用せず、アップロードされたバイト列から寸法を取得する
-    let dimensions: { width: number; height: number };
+    // 位置情報などを保存・外部送信しないよう、一時バケットへ置く前にメタデータを除去する
+    // 寸法もクライアントの申告値は信用せず、除去後のバイト列から取得する
+    let image: SanitizedImage;
     try {
-      const arrayBuffer = await data.file.arrayBuffer();
-      dimensions = getImageDimensions(arrayBuffer);
+      image = await sanitizeImage(await data.file.arrayBuffer());
     } catch (error) {
-      console.error("[upload-temp] Failed to get image dimensions:", error);
+      logError("[upload-temp] Failed to sanitize image:", error);
 
       return {
         success: false,
@@ -94,14 +95,11 @@ export const uploadTempFn = createServerFn({ method: "POST" })
     try {
       await uploadTempImage(env.TEMP_R2_BUCKET, {
         imageId: tempImageId,
-        file: data.file,
-        metadata: {
-          userId,
-          ...dimensions,
-        },
+        image,
+        userId,
       });
     } catch (error) {
-      console.error("[upload-temp] Failed to upload temp image:", error);
+      logError("[upload-temp] Failed to upload temp image:", error);
 
       return {
         success: false,
@@ -114,7 +112,7 @@ export const uploadTempFn = createServerFn({ method: "POST" })
     const moderateJob: UploadJobMessage = { type: "moderate", tempImageId, userId };
     waitUntil(
       env.UPLOAD_QUEUE.send(moderateJob).catch((error) => {
-        console.error("[upload-temp] Failed to enqueue moderation job:", error);
+        logError("[upload-temp] Failed to enqueue moderation job:", error);
       }),
     );
 

@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { checkImageStatus, updateImageStatus } from "@katasu.me/service-db";
+import { logError } from "@/libs/log-error";
 import {
+  deleteImageFromR2,
   deleteModerationMarker,
   deleteTempImage,
   getModerationMarker,
@@ -55,16 +57,41 @@ async function handleModerate(message: Message<UploadJobMessage>): Promise<void>
     message.ack();
   } catch (error) {
     // ここでupdateImageStatusを呼ぶと、投稿済みの本物レコードをerrorで上書きする事故になるため呼ばない
-    console.error(`[moderate] Error moderating temp image ${tempImageId}:`, error);
+    logError(`[moderate] Error moderating temp image ${tempImageId}:`, error);
 
     if (message.attempts >= MAX_RETRY_ATTEMPTS) {
       // マーカーは書かない（publish側インラインモデレーションが安全網になる）
-      console.error(`[moderate] Max retries reached for temp image ${tempImageId}`);
+      logError(`[moderate] Max retries reached for temp image ${tempImageId}`);
       message.ack();
     } else {
       message.retry();
     }
   }
+}
+
+/**
+ * 一時バケットの画像本体とモデレーションマーカーを削除する
+ */
+async function discardTempImage(imageId: string): Promise<void> {
+  await Promise.all([
+    deleteTempImage(env.TEMP_R2_BUCKET, imageId),
+    deleteModerationMarker(env.TEMP_R2_BUCKET, imageId),
+  ]);
+}
+
+/**
+ * 画像の行がDBから消えているか（画像の削除・退会）を確認する
+ *
+ * 確認できない場合は、消えた画像を公開したままにしないようthrowしてリトライさせる
+ */
+async function isImageDeleted(imageId: string, userId: string): Promise<boolean> {
+  const result = await checkImageStatus(env.DB, imageId, userId);
+
+  if (!result.success) {
+    throw result.error.rawError ?? new Error(result.error.message);
+  }
+
+  return !result.data.exists;
 }
 
 /**
@@ -87,10 +114,14 @@ async function handlePublish(message: Message<UploadJobMessage>): Promise<void> 
     // 違反判定済みならtempに触れる前に終了する（moderate側がtemp本体を削除済みの場合があるため、temp取得より先に見る）
     if (marker?.flagged) {
       await updateImageStatus(env.DB, imageId, "moderation_violation");
-      await Promise.all([
-        deleteTempImage(env.TEMP_R2_BUCKET, imageId),
-        deleteModerationMarker(env.TEMP_R2_BUCKET, imageId),
-      ]);
+      await discardTempImage(imageId);
+      message.ack();
+      return;
+    }
+
+    // 投稿直後に画像の削除や退会が行われていたら、外部送信も公開もせずに破棄する
+    if (await isImageDeleted(imageId, userId)) {
+      await discardTempImage(imageId);
       message.ack();
       return;
     }
@@ -102,15 +133,15 @@ async function handlePublish(message: Message<UploadJobMessage>): Promise<void> 
       const statusResult = await checkImageStatus(env.DB, imageId, userId);
 
       if (statusResult.success && statusResult.data.status === "processing") {
-        console.error(`[publish] Temp file not found: ${imageId}`);
+        logError(`[publish] Temp file not found: ${imageId}`);
         try {
           await updateImageStatus(env.DB, imageId, "error");
         } catch (e) {
-          console.error(`[publish] Failed to update status to error: ${imageId}`, e);
+          logError(`[publish] Failed to update status to error: ${imageId}`, e);
         }
       } else if (!statusResult.success) {
         // DB障害時はretryに委ねる（ack()せずリトライさせる）
-        console.error(`[publish] Failed to check image status: ${imageId}`);
+        logError(`[publish] Failed to check image status: ${imageId}`);
         message.retry();
         return;
       }
@@ -126,10 +157,7 @@ async function handlePublish(message: Message<UploadJobMessage>): Promise<void> 
 
     if (flagged) {
       await updateImageStatus(env.DB, imageId, "moderation_violation");
-      await Promise.all([
-        deleteTempImage(env.TEMP_R2_BUCKET, imageId),
-        deleteModerationMarker(env.TEMP_R2_BUCKET, imageId),
-      ]);
+      await discardTempImage(imageId);
       message.ack();
       return;
     }
@@ -138,22 +166,25 @@ async function handlePublish(message: Message<UploadJobMessage>): Promise<void> 
 
     // 部分失敗時のリトライが冪等になるよう、本番put→status更新→temp/マーカー削除の順で行う
     await uploadImages(env.IMAGES_R2_BUCKET, userId, imageId, variants);
-    await updateImageStatus(env.DB, imageId, "published");
-    await Promise.all([
-      deleteTempImage(env.TEMP_R2_BUCKET, imageId),
-      deleteModerationMarker(env.TEMP_R2_BUCKET, imageId),
-    ]);
+    const publishResult = await updateImageStatus(env.DB, imageId, "published");
+
+    // 変換中に削除・退会された場合、いま置いた画像を消す処理は他にないためここで消す
+    if (!publishResult.success && (await isImageDeleted(imageId, userId))) {
+      await deleteImageFromR2(env.IMAGES_R2_BUCKET, userId, imageId);
+    }
+
+    await discardTempImage(imageId);
 
     message.ack();
   } catch (error) {
-    console.error(`[publish] Error processing image ${imageId}:`, error);
+    logError(`[publish] Error processing image ${imageId}:`, error);
 
     if (message.attempts >= MAX_RETRY_ATTEMPTS) {
-      console.error(`[publish] Max retries reached for image ${imageId}`);
+      logError(`[publish] Max retries reached for image ${imageId}`);
       try {
         await updateImageStatus(env.DB, imageId, "error");
       } catch (e) {
-        console.error(`[publish] Failed to update status to error: ${imageId}`, e);
+        logError(`[publish] Failed to update status to error: ${imageId}`, e);
       }
       message.ack();
     } else {
