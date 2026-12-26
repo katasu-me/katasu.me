@@ -1,4 +1,4 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { css } from "styled-system/css";
 import ComingSoon from "@/components/ComingSoon";
@@ -23,7 +23,7 @@ const signupPageBeforeLoadFn = createServerFn().handler(async () => {
 });
 
 export const Route = createFileRoute("/auth/signup")({
-  component: ComingSoon,
+  component: RouteComponent,
   pendingComponent: () => <Loading cssProps={css.raw({ gridColumnStart: "2", h: "screen" })} />,
   beforeLoad: async () => {
     return signupPageBeforeLoadFn();
@@ -37,3 +37,16 @@ export const Route = createFileRoute("/auth/signup")({
     };
   },
 });
+
+function RouteComponent() {
+  return (
+    <ComingSoon>
+      {/* 同意前のユーザーには自分のページがないため、退会できるようここから設定へ案内する */}
+      <p>
+        <Link to="/settings" className={css({ textDecoration: "underline" })}>
+          ログアウト・アカウントの削除はこちら
+        </Link>
+      </p>
+    </ComingSoon>
+  );
+}
