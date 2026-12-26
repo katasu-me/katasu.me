@@ -68,6 +68,26 @@ export function createAuthRequest(path: string, init: { cookie?: string; body?: 
   });
 }
 
+/** Googleの画面から戻ってきた後のコールバックを実行する */
+async function finishGoogleFlow(auth: Auth, startResponse: Response, cookie = "") {
+  const { url } = (await startResponse.json()) as { url: string };
+  const state = new URL(url).searchParams.get("state");
+
+  const callbackResponse = await auth.handler(
+    createAuthRequest(`/callback/google?code=code&state=${state}`, {
+      cookie: [cookie, toCookieHeader(startResponse.headers.getSetCookie())].filter(Boolean).join("; "),
+    }),
+  );
+
+  const setCookies = callbackResponse.headers.getSetCookie();
+
+  return {
+    location: callbackResponse.headers.get("location") ?? "",
+    setCookies,
+    cookie: toCookieHeader(setCookies),
+  };
+}
+
 /** Googleログインを開始からコールバックまで通しで実行する */
 export async function loginWithGoogle(auth: Auth, profile: GoogleProfile) {
   stubGoogleToken(profile);
@@ -82,22 +102,22 @@ export async function loginWithGoogle(auth: Auth, profile: GoogleProfile) {
       },
     }),
   );
-  const { url } = (await startResponse.json()) as { url: string };
-  const state = new URL(url).searchParams.get("state");
 
-  const callbackResponse = await auth.handler(
-    createAuthRequest(`/callback/google?code=code&state=${state}`, {
-      cookie: toCookieHeader(startResponse.headers.getSetCookie()),
+  return finishGoogleFlow(auth, startResponse);
+}
+
+/** ログイン中のユーザーに、Googleアカウントを追加で連携する */
+export async function linkWithGoogle(auth: Auth, profile: GoogleProfile, cookie: string) {
+  stubGoogleToken(profile);
+
+  const startResponse = await auth.handler(
+    createAuthRequest("/link-social", {
+      cookie,
+      body: { provider: "google", callbackURL: "/settings", errorCallbackURL: "/auth/error" },
     }),
   );
 
-  const setCookies = callbackResponse.headers.getSetCookie();
-
-  return {
-    location: callbackResponse.headers.get("location") ?? "",
-    setCookies,
-    cookie: toCookieHeader(setCookies),
-  };
+  return finishGoogleFlow(auth, startResponse, cookie);
 }
 
 /** 登録済みユーザーを作ってログインし、セッションのCookieを返す */
