@@ -39,15 +39,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { rel: "manifest", href: "/site.webmanifest" },
       { rel: "icon", href: "/favicon.ico" },
     ],
-    scripts: [
-      import.meta.env.VITE_UMAMI_SCRIPT_URL && import.meta.env.VITE_UMAMI_WEBSITE_ID
-        ? {
-            src: import.meta.env.VITE_UMAMI_SCRIPT_URL,
-            "data-website-id": import.meta.env.VITE_UMAMI_WEBSITE_ID,
-            defer: true,
-          }
-        : undefined,
-    ],
   }),
 
   errorComponent: ErrorPage,

@@ -73,8 +73,6 @@ jobs:
           VITE_IMAGE_R2_URL: ${{ vars.PRODUCTION_VITE_IMAGE_R2_URL }}
           VITE_REPORT_IMAGE_TILLY_EMBED_ID: ${{ vars.PRODUCTION_VITE_REPORT_IMAGE_TILLY_EMBED_ID }}
           VITE_REPORT_USER_TILLY_EMBED_ID: ${{ vars.PRODUCTION_VITE_REPORT_USER_TILLY_EMBED_ID }}
-          VITE_UMAMI_SCRIPT_URL: ${{ vars.VITE_UMAMI_SCRIPT_URL }}
-          VITE_UMAMI_WEBSITE_ID: ${{ vars.VITE_UMAMI_WEBSITE_ID }}
 
       - name: Deploy
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3.15.0
