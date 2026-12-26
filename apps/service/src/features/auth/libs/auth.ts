@@ -10,6 +10,7 @@ import { drizzle } from "drizzle-orm/d1";
 import { nanoid } from "nanoid";
 import { logAuthMessage, logError } from "@/libs/log-error";
 import { IS_SIGNUP_PAUSED, SIGNUP_PAUSED_ERROR_CODE, SIGNUP_PAUSED_MESSAGE } from "../constants/signup";
+import { assertPseudonymousEmail, pseudonymizeEmail } from "./email-pseudonym";
 import { withSafeErrors } from "./safe-adapter";
 
 /** Googleのトークンはログイン時の本人確認にしか使わないため保存しない（IDトークンには氏名とメールアドレスも含まれる） */
@@ -52,6 +53,10 @@ export function getAuth() {
       google: {
         clientId: env.GOOGLE_CLIENT_ID ?? "",
         clientSecret: env.GOOGLE_CLIENT_SECRET ?? "",
+        // Better Authが検索・照合・保存に使う前に仮名へ変える。
+        // 保存時のフックだけで変えると、検索は生のメールアドレスのまま行われ、登録済みのユーザーを見つけられない
+        mapProfileToUser: async ({ email }) =>
+          email ? { email: await pseudonymizeEmail(email, env.BETTER_AUTH_SECRET) } : {},
       },
     },
     databaseHooks: {
@@ -70,12 +75,17 @@ export function getAuth() {
             const allowedEmailsStr = env.BETA_ALLOWED_EMAILS;
 
             if (allowedEmailsStr) {
-              const allowedEmails = allowedEmailsStr.split(",").map((email) => email.trim().toLowerCase());
+              // user.emailは仮名になっているため、招待リスト側も仮名に変えて照合する
+              const allowedEmails = await Promise.all(
+                allowedEmailsStr.split(",").map((email) => pseudonymizeEmail(email, env.BETTER_AUTH_SECRET)),
+              );
 
-              if (!allowedEmails.includes(user.email.toLowerCase())) {
+              if (!allowedEmails.includes(user.email)) {
                 throw new Error("クローズドβテストへの参加には招待が必要です");
               }
             }
+
+            assertPseudonymousEmail(user.email);
 
             // ユーザー名とアイコン画像はユーザーが設定するので空にする
             return {
@@ -85,6 +95,13 @@ export function getAuth() {
                 image: null,
               },
             };
+          },
+        },
+        update: {
+          before: async ({ email }) => {
+            if (email !== undefined) {
+              assertPseudonymousEmail(email);
+            }
           },
         },
       },
