@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import type { AnyD1Database } from "drizzle-orm/d1";
+import { createDBActionError } from "../../lib/error";
 import { type ImageStatus as ImageStatusEnum, image, user } from "../../schema";
 import type { ActionResult } from "../../types/error";
 import { getDB } from "../db";
@@ -55,12 +56,6 @@ export async function checkImageStatus(
       },
     };
   } catch (error) {
-    return {
-      success: false,
-      error: {
-        message: "画像の状態チェックに失敗しました",
-        rawError: error instanceof Error ? error : undefined,
-      },
-    };
+    return createDBActionError("画像の状態チェックに失敗しました", error);
   }
 }

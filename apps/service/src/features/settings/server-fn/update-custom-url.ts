@@ -5,6 +5,7 @@ import * as v from "valibot";
 import { ERROR_MESSAGE } from "@/constants/error";
 import { requireAuth } from "@/features/auth/libs/auth";
 import { CACHE_KEYS, invalidateCache } from "@/libs/cache";
+import { logError } from "@/libs/log-error";
 import { optionalCustomUrlSchema } from "@/schemas/custom-url";
 
 const updateCustomUrlInputSchema = v.object({
@@ -69,7 +70,7 @@ export const updateCustomUrlFn = createServerFn({ method: "POST" })
         customUrl: customUrlValue,
       });
     } catch (error) {
-      console.error("[settings] カスタムURLの更新に失敗しました:", error);
+      logError("[settings] カスタムURLの更新に失敗しました:", error);
 
       return {
         success: false,
