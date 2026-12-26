@@ -15,8 +15,9 @@ const MAX_MESSAGE_LENGTH = 300;
 const MAX_STACK_FRAMES = 8;
 const MAX_CAUSE_DEPTH = 3;
 
-const EMAIL_REGEX = /[^\s"'<>(),;:=]+@[^\s"'<>(),;:=]+\.[^\s"'<>(),;:=]+/g;
-const URL_QUERY_REGEX = /(https?:\/\/[^\s"'<>?#]+)[?#][^\s"'<>]*/g;
+/** 前後を気にせず1回の走査で切り出せる区切り方にする（長い入力で処理時間が跳ね上がるのを防ぐため） */
+const URL_CANDIDATE_REGEX = /[^\s"'<>]+/g;
+const EMAIL_CANDIDATE_REGEX = /[^\s"'<>(),;:=]+/g;
 /** トークンやBase64など、IDより十分に長い連続した文字列（nanoidは21文字） */
 const LONG_TOKEN_REGEX = /[A-Za-z0-9_+/=.-]{40,}/g;
 
@@ -29,13 +30,27 @@ const DB_ERROR_PATTERNS = [
 ];
 const DB_ERROR_CODE_REGEX = /\b(?:SQLITE_[A-Z_]+|D1_[A-Z_]*ERROR)\b/g;
 
+function redactUrlQuery(text: string): string {
+  const schemeIndex = text.indexOf("://");
+  const queryIndex = schemeIndex === -1 ? -1 : text.slice(schemeIndex).search(/[?#]/);
+
+  return queryIndex === -1 ? text : `${text.slice(0, schemeIndex + queryIndex)}?[redacted]`;
+}
+
+function redactEmail(text: string): string {
+  const atIndex = text.indexOf("@", 1);
+  const hasDomain = atIndex !== -1 && text.indexOf(".", atIndex + 2) !== -1;
+
+  return hasDomain ? "[email]" : text;
+}
+
 /**
  * 文字列からメールアドレス・URLのクエリ・長いトークンを伏せる
  */
 export function redactText(text: string): string {
   const redacted = text
-    .replace(URL_QUERY_REGEX, "$1?[redacted]")
-    .replace(EMAIL_REGEX, "[email]")
+    .replace(URL_CANDIDATE_REGEX, redactUrlQuery)
+    .replace(EMAIL_CANDIDATE_REGEX, redactEmail)
     .replace(LONG_TOKEN_REGEX, "[token]");
 
   return redacted.length > MAX_MESSAGE_LENGTH ? `${redacted.slice(0, MAX_MESSAGE_LENGTH)}…` : redacted;

@@ -55,6 +55,14 @@ describe("logError", () => {
     expect(getOutput()).not.toMatch(/secret|me@example|a1B2/);
   });
 
+  it("外部から長い文字列を送られても、ログの整形で処理が止まらない", () => {
+    const startedAt = performance.now();
+    logError("失敗:", new Error("http://".repeat(200_000)));
+    logError("失敗:", new Error("a".repeat(1_000_000)));
+
+    expect(performance.now() - startedAt).toBeLessThan(1000);
+  });
+
   it("JSONの解析エラーに含まれる入力の断片を残さない", () => {
     try {
       JSON.parse("secret-name");
