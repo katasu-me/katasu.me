@@ -120,7 +120,9 @@ async function handlePublish(message: Message<UploadJobMessage>): Promise<void> 
     }
 
     // 投稿直後に画像の削除や退会が行われていたら、外部送信も公開もせずに破棄する
+    // 前回の実行で公開した画像を消しきれずにリトライした場合もあるため、公開側も削除する
     if (await isImageDeleted(imageId, userId)) {
+      await deleteImageFromR2(env.IMAGES_R2_BUCKET, userId, imageId);
       await discardTempImage(imageId);
       message.ack();
       return;

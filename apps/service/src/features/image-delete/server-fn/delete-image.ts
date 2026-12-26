@@ -8,6 +8,8 @@ import { CACHE_KEYS, invalidateCaches } from "@/libs/cache";
 import { logError } from "@/libs/log-error";
 import { deleteImageFromR2 } from "@/libs/r2";
 
+const IMAGE_FILE_DELETE_FAILED_MESSAGE = "画像ファイルの削除に失敗しました";
+
 const DeleteImageInputSchema = object({
   imageId: string(),
 });
@@ -21,6 +23,16 @@ type DeleteImageResult =
       success: false;
       error: string;
     };
+
+async function tryDeleteImageFiles(userId: string, imageId: string): Promise<boolean> {
+  try {
+    await deleteImageFromR2(env.IMAGES_R2_BUCKET, userId, imageId);
+    return true;
+  } catch (error) {
+    logError("[delete] R2から画像を削除できませんでした:", error);
+    return false;
+  }
+}
 
 export const deleteImageFn = createServerFn({ method: "POST" })
   .validator(DeleteImageInputSchema)
@@ -41,7 +53,16 @@ export const deleteImageFn = createServerFn({ method: "POST" })
         };
       }
 
-      // DBから画像を削除
+      // 行を先に消すと、R2の削除に失敗したとき公開画像が残り、やり直しもできなくなるため、R2から先に削除する
+      // キーは認証済みのユーザーIDから作るので、他人の画像のIDを渡されても他人のファイルには触れない
+      if (!(await tryDeleteImageFiles(userId, imageId))) {
+        return {
+          success: false,
+          error: IMAGE_FILE_DELETE_FAILED_MESSAGE,
+        };
+      }
+
+      // DBから画像を削除（失敗したら行が残るため、もう一度削除すればよい）
       const deleteResult = await deleteImage(env.DB, imageId, userId);
 
       if (!deleteResult.success) {
@@ -52,20 +73,16 @@ export const deleteImageFn = createServerFn({ method: "POST" })
         };
       }
 
-      // R2から画像を削除
-      try {
-        await deleteImageFromR2(env.IMAGES_R2_BUCKET, userId, imageId);
-      } catch (error) {
-        logError("[delete] R2から画像を削除できませんでした:", error);
-
-        return {
-          success: false,
-          error: "画像ファイルの削除に失敗しました",
-        };
-      }
-
       // タグ一覧のKVキャッシュを無効化
       await invalidateCaches(env.CACHE_KV, [CACHE_KEYS.userTagsByUsage(userId), CACHE_KEYS.userTagsByName(userId)]);
+
+      // 削除と並行して公開処理が置いた画像を回収する（行がなくてもR2は消せるため、失敗してもやり直せる）
+      if (!(await tryDeleteImageFiles(userId, imageId))) {
+        return {
+          success: false,
+          error: IMAGE_FILE_DELETE_FAILED_MESSAGE,
+        };
+      }
 
       return {
         success: true,
