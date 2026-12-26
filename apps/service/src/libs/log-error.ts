@@ -26,17 +26,18 @@ export function logError(message: string, error?: unknown): void {
 /**
  * Better Auth用のログ出力
  *
- * 標準のロガーはエラーをそのまま出力し、メールアドレスやトークンがSQLの引数として残るため差し替える
+ * 標準のロガーはエラーをそのまま出力し、メールアドレスやトークンがSQLの引数として残るため差し替える。
+ * 型の上ではmessageは文字列だが、実際にはErrorがそのまま渡されることがある
  */
-export function logAuthMessage(level: "debug" | "info" | "warn" | "error", message: string, ...args: unknown[]): void {
-  const text = `[better-auth] ${redactText(message)}`;
-  const error = args.find((arg) => arg instanceof Error);
+export function logAuthMessage(level: "debug" | "info" | "warn" | "error", message: unknown, ...args: unknown[]): void {
+  const isText = typeof message === "string";
+  const text = isText ? `[better-auth] ${redactText(message)}` : "[better-auth]";
+  const error = [message, ...args].find((value) => value instanceof Error) ?? (isText ? undefined : message);
+  const details = error === undefined ? [] : [JSON.stringify(toLoggableError(error))];
 
-  if (level === "error") {
-    logError(text, error);
-  } else if (level === "warn") {
-    console.warn(text);
+  if (level === "error" || level === "warn") {
+    console[level](text, ...details);
   } else {
-    console.log(text);
+    console.log(text, ...details);
   }
 }

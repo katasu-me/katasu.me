@@ -1,7 +1,7 @@
 import { createDBActionError } from "@katasu.me/service-db";
 import { DrizzleQueryError } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { logError } from "./log-error";
+import { logAuthMessage, logError } from "./log-error";
 import { toSafeServerFnError } from "./server-fn-error";
 
 const createUniqueError = () =>
@@ -81,6 +81,39 @@ describe("logError", () => {
     expect(getOutput()).toContain("SyntaxError");
     expect(getOutput()).not.toContain("secret-name".slice(0, 6));
   });
+});
+
+describe("logAuthMessage", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["error", "warn"] as const)(
+    "メッセージの代わりに例外が渡されても落ちず、引数を除いて原因を残す(%s)",
+    (level) => {
+      logAuthMessage(level, createUniqueError());
+
+      const output = vi.mocked(console[level]).mock.calls.flat().join(" ");
+      expect(output).toContain("[better-auth]");
+      expect(output).toContain("UNIQUE constraint failed: user.customUrl");
+      expect(output).not.toContain("secret-url");
+    },
+  );
+
+  it.each([[undefined], [null], [{ token: "secret" }]])(
+    "文字列でも例外でもない値(%o)でも落ちず、中身を出さない",
+    (message) => {
+      logAuthMessage("error", message);
+
+      expect(console.error).toHaveBeenCalledOnce();
+      expect(vi.mocked(console.error).mock.calls.flat().join(" ")).not.toContain("secret");
+    },
+  );
 });
 
 describe("toSafeServerFnError", () => {
