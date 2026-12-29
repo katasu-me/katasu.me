@@ -6,7 +6,6 @@ import BudouX from "@/components/BudouX";
 import IconButton from "@/components/IconButton";
 import { DEFAULT_IMAGE_TITLE } from "@/features/gallery/constants/page";
 import { toFrameImageProps } from "@/features/gallery/libs/convert";
-import RemoveButton from "@/features/image-delete/components/RemoveButton";
 import { ERROR_MESSAGE } from "@/features/image-view/constants/message";
 import BigImage from "../BigImage";
 import ShareButton from "../ShareButton";
@@ -102,7 +101,6 @@ export default function ImageDetail({ image, userSlug, sessionUserId }: Props) {
     <div className={css({ mx: "auto", w: "full", textAlign: "center" })}>
       <BigImage {...frameImageProps} />
       {renderContent()}
-      {canEdit && <RemoveButton imageId={image.id} userSlug={userSlug} />}
     </div>
   );
 }
