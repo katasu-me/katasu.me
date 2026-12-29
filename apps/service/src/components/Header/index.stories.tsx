@@ -25,10 +25,3 @@ export const Default: Story = {
     },
   },
 };
-
-export const Owner: Story = {
-  args: {
-    ...Default.args,
-    sessionUserId: "user_1",
-  },
-};

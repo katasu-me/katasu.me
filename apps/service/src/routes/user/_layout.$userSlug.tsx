@@ -65,7 +65,7 @@ export const Route = createFileRoute("/user/_layout/$userSlug")({
 });
 
 function UserLayoutComponent() {
-  const { user, sessionUserId } = Route.useLoaderData();
+  const { user } = Route.useLoaderData();
 
   return (
     <div
@@ -77,7 +77,7 @@ function UserLayoutComponent() {
         py: "16",
       })}
     >
-      <Header user={user} sessionUserId={sessionUserId} />
+      <Header user={user} />
       <Outlet />
       <Footer cssProps={css.raw({ gridColumnStart: "2" })} />
     </div>
