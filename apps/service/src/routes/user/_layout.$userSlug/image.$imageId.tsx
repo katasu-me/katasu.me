@@ -71,7 +71,8 @@ function RouteComponent() {
 
   const { image } = data;
   const userSlug = user.customUrl || user.id;
-  const canEdit = sessionUserId === user.id;
+  // 他人の画像は、自分のページのURLで開かれても編集させない
+  const canEdit = sessionUserId === image.userId;
   const isViolation = image.status === "moderation_violation";
   const isError = image.status === "error";
   const frameImageProps = toFrameImageProps(image, "original", user.customUrl || user.id);

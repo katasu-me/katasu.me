@@ -4,12 +4,11 @@ import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 /** 画面遷移とデータ取得の文脈を付けて描画する */
-export function renderWithProviders(ui: ReactNode) {
+export function renderWithProviders(ui: ReactNode, queryClient = new QueryClient()) {
   const router = createRouter({
     routeTree: createRootRoute(),
     history: createMemoryHistory({ initialEntries: ["/user/owner/image/image-1"] }),
   });
-  const queryClient = new QueryClient();
 
   render(
     <QueryClientProvider client={queryClient}>
