@@ -23,11 +23,9 @@ export function buildCsp(nonce: string, isDev: boolean): string {
     "font-src": ["'self'", "data:"],
     "connect-src": [
       "'self'",
-      "https://tally.so",
       // 開発環境のみ (HMR用)
       ...(isDev ? ["ws:", "wss:"] : []),
     ],
-    "frame-src": ["https://tally.so"],
     "frame-ancestors": ["'none'"],
     "base-uri": ["'self'"],
     "form-action": ["'self'", "https://accounts.google.com"],

@@ -1,13 +1,11 @@
 import type { Variants } from "motion/react";
 import { motion } from "motion/react";
 import type { ComponentProps } from "react";
-import { css } from "styled-system/css";
-import type { SystemStyleObject } from "styled-system/types";
+import { twMerge } from "tailwind-merge";
 
 type LoaderIconProps = {
   size?: number;
-  cssProps?: SystemStyleObject;
-} & Omit<ComponentProps<"div">, "className">;
+} & ComponentProps<"div">;
 
 const G_VARIANTS: Variants = {
   animate: {
@@ -20,9 +18,9 @@ const G_VARIANTS: Variants = {
   },
 };
 
-export default function LoaderIcon({ cssProps, size = 28, ...props }: LoaderIconProps) {
+export default function LoaderIcon({ className, size = 28, ...props }: LoaderIconProps) {
   return (
-    <div className={css(cssProps)} {...props}>
+    <div className={twMerge(className)} {...props}>
       <svg
         fill="none"
         height={size}

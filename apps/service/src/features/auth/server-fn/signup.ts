@@ -84,15 +84,15 @@ export const signupAction = createServerFn({ method: "POST" })
       }
     }
 
-    try {
-      await updateUser(env.DB, session.user.id, {
-        name: data.username,
-        avatarSetAt: data.avatar instanceof File ? new Date() : null,
-        termsAgreedAt: new Date(),
-        privacyPolicyAgreedAt: new Date(),
-      });
-    } catch (error) {
-      logError("[auth] ユーザー情報の更新に失敗しました:", error);
+    const updateResult = await updateUser(env.DB, session.user.id, {
+      name: data.username,
+      avatarSetAt: data.avatar instanceof File ? new Date() : null,
+      termsAgreedAt: new Date(),
+      privacyPolicyAgreedAt: new Date(),
+    });
+
+    if (!updateResult.success) {
+      logError("[auth] ユーザー情報の更新に失敗しました:", updateResult.error);
 
       return {
         success: false,

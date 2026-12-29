@@ -1,5 +1,4 @@
 import { jaModel, Parser } from "budoux";
-import { css } from "styled-system/css";
 
 type Props = {
   children: string;
@@ -13,7 +12,7 @@ export default function BudouX({ children }: Props) {
     offset += word.length;
 
     return (
-      <span className={css({ display: "inline-block" })} key={`${offset}-${word}`}>
+      <span className="inline-block" key={`${offset}-${word}`}>
         {word}
       </span>
     );

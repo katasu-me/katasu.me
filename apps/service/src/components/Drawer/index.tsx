@@ -1,7 +1,6 @@
 import { type DialogProps, Drawer as VaulDrawer } from "@arrow2nd/vaul";
 import type { ReactNode } from "react";
-import { css, cx } from "styled-system/css";
-import type { SystemStyleObject } from "styled-system/types";
+import { twMerge } from "tailwind-merge";
 
 type Props = {
   title: ReactNode;
@@ -9,45 +8,22 @@ type Props = {
 
   triggerChildren?: ReactNode;
   titleClassname?: string;
-  innerCssProps?: SystemStyleObject;
+  innerClassname?: string;
 } & Pick<DialogProps, "open" | "onOpenChange" | "handleOnly" | "dismissible">;
 
-export default function Drawer({ title, children, triggerChildren, titleClassname, innerCssProps, ...props }: Props) {
+export default function Drawer({ title, children, triggerChildren, titleClassname, innerClassname, ...props }: Props) {
   return (
     <VaulDrawer.Root {...props}>
       {triggerChildren && <VaulDrawer.Trigger asChild>{triggerChildren}</VaulDrawer.Trigger>}
       <VaulDrawer.Portal>
-        <VaulDrawer.Overlay className={css({ position: "fixed", inset: "0", zIndex: "floating", bg: "black/40" })} />
+        <VaulDrawer.Overlay className="fixed inset-0 z-floating bg-black/40" />
 
-        <VaulDrawer.Content
-          className={css({
-            position: "fixed",
-            right: "0",
-            bottom: "0",
-            zIndex: "floating",
-            maxH: { base: "calc(100dvh - 1rem)", pc: "calc(100dvh - 2rem)" },
-            w: "full",
-            p: { base: "2", pc: "4" },
-          })}
-        >
-          <div
-            className={css({
-              display: "flex",
-              flexDirection: "column",
-              rounded: "xl",
-              bg: "warm-white",
-              px: { base: "8", pc: "4" },
-              pt: "4",
-              pb: "8",
-              outline: "none",
-            })}
-          >
-            <VaulDrawer.Handle className={css({ flexShrink: "0" })} />
+        <VaulDrawer.Content className="fixed right-0 bottom-0 z-floating max-h-[calc(100dvh-1rem)] pc:max-h-[calc(100dvh-2rem)] w-full p-2 pc:p-4">
+          <div className="flex flex-col rounded-xl bg-warm-white p-8 pc:px-4 pt-4 outline-none">
+            <VaulDrawer.Handle className="shrink-0" />
 
-            <div className={css({ mx: "auto", mt: "6", w: { base: "full", pc: "md" } }, innerCssProps)}>
-              <VaulDrawer.Title
-                className={cx(css({ mb: "6", color: "warm-black", fontSize: "xl", lineHeight: "7" }), titleClassname)}
-              >
+            <div className={twMerge("mx-auto mt-6 pc:w-md w-full", innerClassname)}>
+              <VaulDrawer.Title className={twMerge("mb-6 text-warm-black text-xl", titleClassname)}>
                 {title}
               </VaulDrawer.Title>
 

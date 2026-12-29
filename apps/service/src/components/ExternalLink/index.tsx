@@ -1,18 +1,11 @@
 import type { ComponentProps } from "react";
-import { css, cx } from "styled-system/css";
+import { twMerge } from "tailwind-merge";
 
 export default function ExternalLink({ className, children, ...props }: ComponentProps<"a">) {
   return (
     <a
       {...props}
-      className={cx(
-        css({
-          letterSpacing: "wide",
-          transition: "all 400ms token(easings.magnetic)",
-          _hover: { textDecoration: "underline" },
-        }),
-        className,
-      )}
+      className={twMerge("tracking-wide transition-all duration-400 ease-magnetic hover:underline", className)}
       target="_blank"
       rel="noopener"
     >

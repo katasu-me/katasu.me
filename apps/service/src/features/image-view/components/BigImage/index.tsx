@@ -1,9 +1,8 @@
 import { motion } from "motion/react";
 import type { ComponentProps } from "react";
-import { css } from "styled-system/css";
 import FrameImage from "@/components/FrameImage";
 
-type Props = Omit<ComponentProps<typeof FrameImage>, "cssProps" | "disableHoverEffect">;
+type Props = Omit<ComponentProps<typeof FrameImage>, "className" | "disableHoverEffect">;
 
 export default function BigImage(props: Props) {
   return (
@@ -27,9 +26,9 @@ export default function BigImage(props: Props) {
     >
       <FrameImage
         {...props}
-        cssProps={css.raw({ mx: "auto", w: "full", h: "auto", pc: { maxH: "70vh", w: "unset" } })}
+        className="mx-auto h-auto pc:max-h-[70vh] pc:w-[unset] w-full"
         disableHoverEffect
-        linkParams={undefined}
+        linkParams={undefined} // リンクである必要がないので
       />
     </motion.div>
   );

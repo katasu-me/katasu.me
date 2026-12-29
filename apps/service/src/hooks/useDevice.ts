@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
 
-const DESKTOP_BREAKPOINT = 768;
+const DESKTOP_BREAKPOINT = 768; // md breakpoint
 
 type DeviceType = {
   isDesktop: boolean;
   isMobile: boolean;
 };
 
+/**
+ * デバイスの種類を判定するフック
+ * @returns デバイスの種類（isDesktop, isMobile）
+ */
 export function useDevice(): DeviceType {
   const [isDesktop, setIsDesktop] = useState(() => {
     if (typeof window === "undefined") {

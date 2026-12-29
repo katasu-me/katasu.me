@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { fetchPublicUserDataByUserSlug } from "@katasu.me/service-db";
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
-import { css } from "styled-system/css";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import { getUserSession } from "@/features/auth/libs/auth";
@@ -65,21 +64,13 @@ export const Route = createFileRoute("/user/_layout/$userSlug")({
 });
 
 function UserLayoutComponent() {
-  const { user } = Route.useLoaderData();
+  const { user, sessionUserId } = Route.useLoaderData();
 
   return (
-    <div
-      className={css({
-        gridColumn: "1 / -1",
-        display: "grid",
-        gridTemplateColumns: "subgrid",
-        rowGap: "12",
-        py: "16",
-      })}
-    >
-      <Header user={user} />
+    <div className="col-span-full grid grid-cols-subgrid gap-y-12 py-16">
+      <Header user={user} sessionUserId={sessionUserId} />
       <Outlet />
-      <Footer cssProps={css.raw({ gridColumnStart: "2" })} />
+      <Footer className="col-start-2" mode="logged-in-user" sessionUserId={sessionUserId} />
     </div>
   );
 }
