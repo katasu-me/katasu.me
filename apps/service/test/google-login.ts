@@ -6,7 +6,8 @@ type Auth = ReturnType<typeof getAuth>;
 
 type GoogleProfile = {
   sub: string;
-  email: string;
+  /** emailスコープを要求しない場合は含まれない */
+  email?: string;
 };
 
 export const GOOGLE_ACCESS_TOKEN = "google-access-token";

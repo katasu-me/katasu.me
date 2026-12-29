@@ -1,41 +1,15 @@
-/** 仮名メールアドレスのドメイン（配送されないことがRFC 6761で保証された `.invalid` を使い、誤送信を防ぐ） */
-export const PSEUDONYM_EMAIL_DOMAIN = "users.katasu.invalid";
+/** 仮名のドメイン（配送されないことがRFC 6761で保証された `.invalid` を使い、誤送信を防ぐ） */
+const PSEUDONYM_EMAIL_DOMAIN = "users.katasu.invalid";
 
-const PSEUDONYM_EMAIL_REGEX = new RegExp(`^[0-9a-f]{64}@${PSEUDONYM_EMAIL_DOMAIN.replaceAll(".", "\\.")}$`);
-
-/** HKDFの用途の識別子。変えると、同じメールアドレスでも別の仮名になる */
-const KEY_PURPOSE = "katasu.me:email-pseudonym:v1";
-
-const encoder = new TextEncoder();
-
-/** 認証用のsecretから、仮名化だけに使う鍵を導出する */
-async function deriveKey(secret: string): Promise<CryptoKey> {
-  // 空のままだと、誰でも計算できる仮名になる
-  if (!secret) {
-    throw new Error("メールアドレスの仮名化に使うsecretが設定されていません");
-  }
-
-  const baseKey = await crypto.subtle.importKey("raw", encoder.encode(secret), "HKDF", false, ["deriveKey"]);
-
-  return crypto.subtle.deriveKey(
-    { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(), info: encoder.encode(KEY_PURPOSE) },
-    baseKey,
-    { name: "HMAC", hash: "SHA-256", length: 256 },
-    false,
-    ["sign"],
-  );
-}
+const PSEUDONYM_EMAIL_REGEX = new RegExp(`^google-[^@\\s]+@${PSEUDONYM_EMAIL_DOMAIN.replaceAll(".", "\\.")}$`);
 
 /**
- * メールアドレスを、同じアドレスなら常に同じ値になる仮名へ変換する
+ * メールアドレスの代わりに保存する値を、GoogleのアカウントID（sub）から作る
  *
- * NOTE: secretを知っている人は、手元のメールアドレスが登録済みかどうかを照合できる（匿名化ではない）
+ * NOTE: 登録済みユーザーを一括で置き換えるSQL（service-dbの maintenance/pseudonymize-user-emails.sql）と同じ形にする
  */
-export async function pseudonymizeEmail(email: string, secret: string): Promise<string> {
-  const key = await deriveKey(secret);
-  const digest = await crypto.subtle.sign("HMAC", key, encoder.encode(email.trim().toLowerCase()));
-
-  return `${Buffer.from(digest).toString("hex")}@${PSEUDONYM_EMAIL_DOMAIN}`;
+export function toPseudonymousEmail(googleSub: string): string {
+  return `google-${googleSub}@${PSEUDONYM_EMAIL_DOMAIN}`;
 }
 
 /** 仮名ではないメールアドレスの保存を止める（値はエラーに含めない） */

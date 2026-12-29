@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { env } from "cloudflare:workers";
+import fs from "node:fs";
+import path from "node:path";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteAccountFn } from "@/features/settings/server-fn/delete-account";
@@ -7,8 +9,7 @@ import { createAuthRequest, linkWithGoogle, loginWithGoogle } from "../../../../
 import { createUser, queryRows, setupPlatform, withEnv } from "../../../../test/platform";
 import { runInRequest } from "../../../../test/server-fn";
 import { getAuth } from "./auth";
-import { assertPseudonymousEmail, PSEUDONYM_EMAIL_DOMAIN, pseudonymizeEmail } from "./email-pseudonym";
-import { pseudonymizeStoredEmails } from "./email-pseudonym-migration";
+import { assertPseudonymousEmail, toPseudonymousEmail } from "./email-pseudonym";
 
 const signup = vi.hoisted(() => ({ isPaused: true }));
 
@@ -26,8 +27,14 @@ vi.mock("@tanstack/react-start", async (importOriginal) => ({
 
 setupPlatform();
 
-const PSEUDONYM_PATTERN = /^[0-9a-f]{64}@users\.katasu\.invalid$/;
-const OTHER_SECRET = "other-secret-other-secret-other-secret";
+/** 本番で実行するものと同じSQL */
+const PSEUDONYMIZE_SQL = fs.readFileSync(
+  path.resolve(
+    import.meta.dirname,
+    "../../../../../../packages/service-db/src/maintenance/pseudonymize-user-emails.sql",
+  ),
+  "utf8",
+);
 
 type UserRow = { id: string; email: string; [column: string]: unknown };
 
@@ -36,7 +43,11 @@ const selectUsers = () => queryRows<UserRow>("SELECT * FROM user ORDER BY id");
 const selectAccounts = () =>
   queryRows<{ userId: string; accountId: string }>("SELECT userId, accountId FROM account ORDER BY accountId");
 
-const pseudonymOf = (email: string, secret = env.BETTER_AUTH_SECRET) => pseudonymizeEmail(email, secret);
+/** 保存済みのメールアドレスを一括で仮名に置き換え、変更した件数を返す */
+async function pseudonymizeStoredEmails(): Promise<number> {
+  const { meta } = await env.DB.prepare(PSEUDONYMIZE_SQL).run();
+  return meta.changes;
+}
 
 /** 仮名化より前に登録され、生のメールアドレスが保存されているユーザー */
 async function createRawEmailUser(id: string) {
@@ -89,33 +100,14 @@ describe("メールアドレスの仮名化", () => {
     vi.restoreAllMocks();
   });
 
-  describe("pseudonymizeEmail", () => {
-    it("大文字小文字と前後の空白が違うだけなら同じ仮名、別のアドレスなら別の仮名になる", async () => {
-      const pseudonym = await pseudonymOf("user@example.com");
+  it("仮名ではない値の保存を、値を含まないエラーで止める", () => {
+    const message = /^仮名化されていないメールアドレスは保存できません$/;
 
-      expect(pseudonym).toMatch(PSEUDONYM_PATTERN);
-      expect(await pseudonymOf("  User@Example.COM ")).toBe(pseudonym);
-      expect(await pseudonymOf("user2@example.com")).not.toBe(pseudonym);
-      expect(await pseudonymOf("user@example.com", OTHER_SECRET)).not.toBe(pseudonym);
-    });
-
-    it("値が固定されている（鍵の導出方法を変えると、保存済みの仮名と一致しなくなるため）", async () => {
-      expect(await pseudonymOf("user@example.com", "fixed-secret")).toMatchInlineSnapshot(
-        `"cc9961f6f67406f1b54c46b7a06a2f7956cda71362eca23b3b57dc361f36157b@users.katasu.invalid"`,
-      );
-    });
-
-    it("secretが空なら、推測できる仮名を作らずに失敗する", async () => {
-      await expect(pseudonymOf("user@example.com", "")).rejects.toThrow("secretが設定されていません");
-    });
-
-    it("仮名ではない値の保存を、値を含まないエラーで止める", async () => {
-      expect(() => assertPseudonymousEmail("user@example.com")).toThrow(
-        /^仮名化されていないメールアドレスは保存できません$/,
-      );
-      expect(() => assertPseudonymousEmail(`user@${PSEUDONYM_EMAIL_DOMAIN}`)).toThrow();
-      expect(await pseudonymOf("user@example.com").then(assertPseudonymousEmail)).toBeUndefined();
-    });
+    expect(toPseudonymousEmail("123")).toBe("google-123@users.katasu.invalid");
+    expect(() => assertPseudonymousEmail(toPseudonymousEmail("123"))).not.toThrow();
+    for (const email of ["user@example.com", "google-1@example.com", "a@b.c google-1@users.katasu.invalid"]) {
+      expect(() => assertPseudonymousEmail(email)).toThrow(message);
+    }
   });
 
   describe("登録済みユーザー", () => {
@@ -126,7 +118,7 @@ describe("メールアドレスの仮名化", () => {
 
       expect(await pseudonymizeStoredEmails()).toBe(1);
 
-      const expected = [{ ...before, email: await pseudonymOf(profile.email) }];
+      const expected = [{ ...before, email: "google-g-existing@users.katasu.invalid" }];
       expect(await selectUsers()).toEqual(expected);
 
       for (let i = 0; i < 3; i++) {
@@ -142,13 +134,12 @@ describe("メールアドレスの仮名化", () => {
     });
 
     it("一括変換の前に発行されたセッションは、変換後もそのまま使える", async () => {
-      const profile = await createRawEmailUser("signed-in");
-      const { cookie } = await loginWithGoogle(getAuth(), profile);
+      const { cookie } = await loginWithGoogle(getAuth(), await createRawEmailUser("signed-in"));
 
       await pseudonymizeStoredEmails();
 
       expect(await getSession(cookie)).toMatchObject({
-        user: { id: "signed-in", email: await pseudonymOf(profile.email) },
+        user: { id: "signed-in", email: toPseudonymousEmail("g-signed-in") },
       });
     });
 
@@ -168,44 +159,65 @@ describe("メールアドレスの仮名化", () => {
       const { location } = await loginWithGoogle(getAuth(), { ...profile, email: "renamed-new@example.com" });
 
       expect(location).toBe("/api/auth/redirect");
-      expect(await selectUsers()).toMatchObject([{ id: "renamed", email: await pseudonymOf(profile.email) }]);
+      expect(await selectUsers()).toMatchObject([{ id: "renamed", email: toPseudonymousEmail(profile.sub) }]);
       expect(await dumpStorage()).not.toContain("renamed-new@example.com");
+    });
+
+    it("BETTER_AUTH_SECRETを変えると既存のセッションは切れるが、同じユーザーに再ログインでき、仮名も変わらない", async () => {
+      const profile = await createRawEmailUser("rotated");
+      await pseudonymizeStoredEmails();
+      const { cookie } = await loginWithGoogle(getAuth(), profile);
+
+      await withEnv({ BETTER_AUTH_SECRET: "other-secret-other-secret-other-secret" }, async () => {
+        expect(await getSession(cookie)).toBeNull();
+
+        const login = await loginWithGoogle(getAuth(), profile);
+        expect(login.location).toBe("/api/auth/redirect");
+        expect(await getSession(login.cookie)).toMatchObject({ user: { id: "rotated" } });
+        expect(await selectUsers()).toMatchObject([{ id: "rotated", email: toPseudonymousEmail(profile.sub) }]);
+      });
     });
   });
 
   describe("一括変換", () => {
     it("変換済みの行には触れず、何度実行しても同じ結果になる", async () => {
-      // 1回の取得件数（100件）を超える件数で、繰り返し処理も確認する
-      const ids = Array.from({ length: 205 }, (_, i) => `bulk-${i}`);
-      await env.DB.batch(
-        ids.map((id) =>
-          env.DB.prepare("INSERT INTO user (id, name, email) VALUES (?1, '', ?1 || '@example.com')").bind(id),
-        ),
-      );
+      for (const id of ["bulk-1", "bulk-2", "bulk-3"]) {
+        await createRawEmailUser(id);
+      }
 
-      expect(await pseudonymizeStoredEmails()).toBe(205);
+      expect(await pseudonymizeStoredEmails()).toBe(3);
       const converted = await selectUsers();
-      expect(new Set(converted.map(({ email }) => email)).size).toBe(205);
-      expect(converted.every(({ email }) => PSEUDONYM_PATTERN.test(email))).toBe(true);
+      expect(converted.map(({ email }) => email)).toEqual(
+        ["g-bulk-1", "g-bulk-2", "g-bulk-3"].map((sub) => toPseudonymousEmail(sub)),
+      );
 
       expect(await pseudonymizeStoredEmails()).toBe(0);
       expect(await selectUsers()).toEqual(converted);
     });
 
-    it("途中で失敗したまとまりは元のまま残り、原因を直して再実行すると残りも変換される", async () => {
-      await createRawEmailUser("conflict");
-      // 正規化すると同じになるアドレス（Better Authは小文字で保存するため、通常は存在しない）
-      await queryRows("INSERT INTO user (id, name, email) VALUES ('conflict-2', '', 'CONFLICT@example.com')");
+    it("Googleアカウントが複数あるユーザーは、最初に連携したものから仮名を作り、どちらでもログインできる", async () => {
+      const profile = await createRawEmailUser("multiple");
+      await queryRows(
+        "INSERT INTO account (id, userId, accountId, providerId, createdAt) VALUES ('a-first', 'multiple', 'g-first', 'google', 1)",
+      );
+
+      await pseudonymizeStoredEmails();
+
+      for (const sub of [profile.sub, "g-first"]) {
+        const { location } = await loginWithGoogle(getAuth(), { ...profile, sub });
+        expect(location).toBe("/api/auth/redirect");
+      }
+      expect(await selectUsers()).toMatchObject([{ id: "multiple", email: toPseudonymousEmail("g-first") }]);
+    });
+
+    it("Googleアカウントのないユーザーがいると、誰も変換せずに失敗する", async () => {
+      await createRawEmailUser("convertible");
+      await createUser("no-account");
       const before = await selectUsers();
 
-      const error = await pseudonymizeStoredEmails().catch((reason) => reason);
-      expect(error).toBeInstanceOf(Error);
-      expect(inspect(error).toLowerCase()).not.toContain("conflict@example.com");
-      expect(await selectUsers()).toEqual(before);
+      await expect(pseudonymizeStoredEmails()).rejects.toThrow("NOT NULL constraint failed: user.email");
 
-      await queryRows("DELETE FROM user WHERE id = 'conflict-2'");
-      expect(await pseudonymizeStoredEmails()).toBe(1);
-      expect(await dumpStorage()).not.toContain("conflict@example.com");
+      expect(await selectUsers()).toEqual(before);
     });
   });
 
@@ -219,7 +231,7 @@ describe("メールアドレスの仮名化", () => {
       expect(registered.location).toBe("/auth/signup");
 
       const [user] = await selectUsers();
-      expect(user.email).toBe(await pseudonymOf(profile.email));
+      expect(user.email).toBe("google-g-new@users.katasu.invalid");
 
       const loggedIn = await loginWithGoogle(getAuth(), profile);
       expect(loggedIn.location).toBe("/api/auth/redirect");
@@ -240,31 +252,20 @@ describe("メールアドレスの仮名化", () => {
       }
     });
 
-    it("同じメールアドレスの別のGoogleアカウントは、ユーザーを増やさず同じユーザーに紐づく", async () => {
+    it("同じメールアドレスでも、別のGoogleアカウントなら別のユーザーになる", async () => {
       signup.isPaused = false;
       await loginWithGoogle(getAuth(), profile);
 
-      const { location } = await loginWithGoogle(getAuth(), { sub: "g-other", email: " new.user@example.com" });
+      const { location } = await loginWithGoogle(getAuth(), { ...profile, sub: "g-other" });
 
-      expect(location).toBe("/api/auth/redirect");
-      const [user, ...others] = await selectUsers();
-      expect(others).toEqual([]);
-      expect(await selectAccounts()).toEqual([
-        { userId: user.id, accountId: "g-new" },
-        { userId: user.id, accountId: "g-other" },
-      ]);
-    });
-
-    it("別のメールアドレスなら、別の仮名を持つ別のユーザーになる", async () => {
-      signup.isPaused = false;
-      await loginWithGoogle(getAuth(), profile);
-      await loginWithGoogle(getAuth(), { sub: "g-second", email: "second@example.com" });
-
-      const emails = (await selectUsers()).map(({ email }) => email);
-      expect(emails).toHaveLength(2);
-      expect(new Set(emails)).toEqual(
-        new Set([await pseudonymOf(profile.email), await pseudonymOf("second@example.com")]),
+      expect(location).toBe("/auth/signup");
+      const users = await selectUsers();
+      expect(new Set(users.map(({ email }) => email))).toEqual(
+        new Set([toPseudonymousEmail("g-new"), toPseudonymousEmail("g-other")]),
       );
+      const accounts = await selectAccounts();
+      expect(accounts.map(({ accountId }) => accountId)).toEqual(["g-new", "g-other"]);
+      expect(new Set(accounts.map(({ userId }) => userId)).size).toBe(2);
     });
 
     it("IDトークンを直接送るログインでも、生のメールアドレスを保存しない", async () => {
@@ -276,16 +277,31 @@ describe("メールアドレスの仮名化", () => {
       );
 
       expect(response.status).toBe(200);
-      expect(await selectUsers()).toMatchObject([{ email: await pseudonymOf(profile.email) }]);
+      expect(await selectUsers()).toMatchObject([{ email: toPseudonymousEmail(profile.sub) }]);
       expect((await response.text()).toLowerCase()).not.toContain("new.user");
       expect(await dumpStorage()).not.toContain("new.user");
     });
 
-    it("停止中は、メールアドレスを何も保存せずに拒否する", async () => {
-      const { location } = await loginWithGoogle(getAuth(), profile);
+    it("Googleからメールアドレスを受け取らなくても、登録もログインもできる", async () => {
+      signup.isPaused = false;
 
-      expect(location).toMatch(/^\/auth\/error\?error=signup_paused&/);
+      expect((await loginWithGoogle(getAuth(), { sub: "g-no-email" })).location).toBe("/auth/signup");
+      expect((await loginWithGoogle(getAuth(), { sub: "g-no-email" })).location).toBe("/api/auth/redirect");
+      expect(await selectUsers()).toMatchObject([{ email: toPseudonymousEmail("g-no-email") }]);
+    });
+
+    it("停止中は、招待の有無によらず停止中のエラーで拒否し、何も保存しない", async () => {
+      for (const BETA_ALLOWED_EMAILS of ["", "someone@example.com", profile.email]) {
+        await withEnv({ BETA_ALLOWED_EMAILS }, async () => {
+          const { location, cookie } = await loginWithGoogle(getAuth(), profile);
+
+          expect(location).toMatch(/^\/auth\/error\?error=signup_paused&/);
+          expect(cookie).not.toContain("session_token");
+        });
+      }
+
       expect(await selectUsers()).toEqual([]);
+      expect(await selectAccounts()).toEqual([]);
       expect(await dumpStorage()).not.toContain("new.user");
       expect(logs.join()).not.toContain("new.user");
     });
@@ -293,16 +309,14 @@ describe("メールアドレスの仮名化", () => {
     it("仮名化を通らずに保存・更新しようとした生のメールアドレスは、フックが止める", async () => {
       signup.isPaused = false;
       const { internalAdapter } = await getAuth().$context;
-      const raw = { name: "", email: "raw@example.com", emailVerified: true };
-
-      await expect(internalAdapter.createUser(raw, { method: "admin" })).rejects.toThrow("仮名化されていない");
-      expect(await selectUsers()).toEqual([]);
 
       await loginWithGoogle(getAuth(), profile);
       const [user] = await selectUsers();
-      await expect(internalAdapter.updateUser(user.id, { email: "raw@example.com" })).rejects.toThrow(
-        "仮名化されていない",
-      );
+      const raw = { name: "", email: "raw@example.com", emailVerified: true };
+      const rawAccount = { providerId: "google", accountId: "g-raw" };
+
+      await expect(internalAdapter.createOAuthUser(raw, rawAccount)).rejects.toThrow("仮名化されていない");
+      await expect(internalAdapter.updateUser(user.id, { email: raw.email })).rejects.toThrow("仮名化されていない");
       await internalAdapter.updateUser(user.id, { name: "更新できる" });
       expect(await selectUsers()).toMatchObject([{ email: user.email, name: "更新できる" }]);
     });
@@ -311,26 +325,33 @@ describe("メールアドレスの仮名化", () => {
   describe("β招待リスト", () => {
     const BETA_ALLOWED_EMAILS = "someone@example.com, Invited@Example.com";
 
-    it("載っているメールアドレスは登録でき、載っていないものは拒否される", async () => {
+    it("載っているメールアドレスは登録でき、載っていないものは何も保存せずに拒否される", async () => {
       signup.isPaused = false;
 
       await withEnv({ BETA_ALLOWED_EMAILS }, async () => {
-        const rejected = await loginWithGoogle(getAuth(), { sub: "g-uninvited", email: "uninvited@example.com" });
-        expect(rejected.location).toMatch(/^\/auth\/error\?error=unable_to_create_user/);
-        expect(await selectUsers()).toEqual([]);
+        for (const profile of [{ sub: "g-uninvited", email: "uninvited@example.com" }, { sub: "g-no-email" }]) {
+          const { location, cookie } = await loginWithGoogle(getAuth(), profile);
 
-        const accepted = await loginWithGoogle(getAuth(), { sub: "g-invited", email: "invited@example.com" });
+          expect(location).toMatch(/^\/auth\/error\?error=invitation_required&/);
+          expect(location).not.toContain("uninvited");
+          expect(cookie).not.toContain("session_token");
+        }
+        expect(await selectUsers()).toEqual([]);
+        expect(await selectAccounts()).toEqual([]);
+
+        const accepted = await loginWithGoogle(getAuth(), { sub: "g-invited", email: "invited@example.COM" });
         expect(accepted.location).toBe("/auth/signup");
-        expect(await selectUsers()).toMatchObject([{ email: await pseudonymOf("invited@example.com") }]);
+        expect(await selectUsers()).toMatchObject([{ email: toPseudonymousEmail("g-invited") }]);
       });
 
-      expect(logs.join()).toContain("招待が必要です");
+      expect(await dumpStorage()).not.toContain("invited@example.com");
       expect(logs.join()).not.toContain("invited@example.com");
     });
 
     it("載っていない登録済みユーザーも、これまで通りログインできる", async () => {
       const profile = await createRawEmailUser("member");
       await pseudonymizeStoredEmails();
+      signup.isPaused = false;
 
       await withEnv({ BETA_ALLOWED_EMAILS }, async () => {
         const { location } = await loginWithGoogle(getAuth(), profile);
@@ -340,21 +361,20 @@ describe("メールアドレスの仮名化", () => {
   });
 
   describe("連携と退会", () => {
-    it("ログイン中のユーザーに、同じメールアドレスのGoogleアカウントを追加で連携できる", async () => {
+    it("同じGoogleアカウントは連携し直せるが、別のGoogleアカウントはメールアドレスが同じでも追加できない", async () => {
       const profile = await createRawEmailUser("linker");
       await pseudonymizeStoredEmails();
       const { cookie } = await loginWithGoogle(getAuth(), profile);
 
-      const linked = await linkWithGoogle(getAuth(), { ...profile, sub: "g-linked" }, cookie);
-      expect(linked.location).toBe("/settings");
+      const relinked = await linkWithGoogle(getAuth(), profile, cookie);
+      expect(relinked.location).toBe("/settings");
 
-      const rejected = await linkWithGoogle(getAuth(), { sub: "g-different", email: "different@example.com" }, cookie);
-      expect(rejected.location).toMatch(/error=email_does(n't|_not)_match/i);
+      const rejected = await linkWithGoogle(getAuth(), { ...profile, sub: "g-different" }, cookie);
+      expect(rejected.location).toMatch(/^\/auth\/error\?error=/);
+      expect(rejected.location).not.toContain(profile.email);
 
-      expect(await selectAccounts()).toEqual([
-        { userId: "linker", accountId: "g-linked" },
-        { userId: "linker", accountId: "g-linker" },
-      ]);
+      expect(await selectAccounts()).toEqual([{ userId: "linker", accountId: profile.sub }]);
+      expect(await dumpStorage()).not.toContain(profile.email);
     });
 
     it("退会すると仮名も消え、同じGoogleアカウントで新しいユーザーとして登録し直せる", async () => {
@@ -367,59 +387,13 @@ describe("メールアドレスの仮名化", () => {
       const { result } = await runInRequest(cookie, () => deleteAccountFn({ data: formData }));
 
       expect(result).toEqual({ success: true, isCleanupPending: false });
-      expect(await dumpStorage()).not.toContain(await pseudonymOf(profile.email));
+      expect(await dumpStorage()).not.toContain(profile.sub);
 
       signup.isPaused = false;
       expect((await loginWithGoogle(getAuth(), profile)).location).toBe("/auth/signup");
-      const [user, ...others] = await selectUsers();
-      expect(others).toEqual([]);
-      expect(user.id).not.toBe("leaver");
-      expect(user.email).toBe(await pseudonymOf(profile.email));
-    });
-  });
-
-  describe("BETTER_AUTH_SECRETを変えたとき", () => {
-    it("既存のセッションは切れるが、同じGoogleアカウントで同じユーザーに再ログインできる（仮名は古い鍵のまま）", async () => {
-      const profile = await createRawEmailUser("rotated");
-      await pseudonymizeStoredEmails();
-      const oldPseudonym = await pseudonymOf(profile.email);
-      const { cookie } = await loginWithGoogle(getAuth(), profile);
-
-      await withEnv({ BETTER_AUTH_SECRET: OTHER_SECRET }, async () => {
-        expect(await getSession(cookie)).toBeNull();
-
-        for (let i = 0; i < 2; i++) {
-          const login = await loginWithGoogle(getAuth(), profile);
-          expect(login.location).toBe("/api/auth/redirect");
-          expect(await getSession(login.cookie)).toMatchObject({ user: { id: "rotated" } });
-        }
-
-        expect(await selectUsers()).toMatchObject([{ id: "rotated", email: oldPseudonym }]);
-      });
-    });
-
-    it("同じメールアドレスの別のGoogleアカウントは、同じユーザーと判定できず別のユーザーになる", async () => {
-      signup.isPaused = false;
-      const profile = await createRawEmailUser("split");
-      await pseudonymizeStoredEmails();
-
-      await withEnv({ BETTER_AUTH_SECRET: OTHER_SECRET }, async () => {
-        const { location } = await loginWithGoogle(getAuth(), { ...profile, sub: "g-split-2" });
-        expect(location).toBe("/auth/signup");
-      });
-
-      expect(await selectUsers()).toHaveLength(2);
-    });
-
-    it("新規登録とβ招待リストの照合は、新しい鍵でそのまま動く", async () => {
-      signup.isPaused = false;
-
-      await withEnv({ BETTER_AUTH_SECRET: OTHER_SECRET, BETA_ALLOWED_EMAILS: "invited@example.com" }, async () => {
-        const { location } = await loginWithGoogle(getAuth(), { sub: "g-invited", email: "invited@example.com" });
-        expect(location).toBe("/auth/signup");
-      });
-
-      expect(await selectUsers()).toMatchObject([{ email: await pseudonymOf("invited@example.com", OTHER_SECRET) }]);
+      const users = await selectUsers();
+      expect(users).toMatchObject([{ email: toPseudonymousEmail(profile.sub) }]);
+      expect(users[0].id).not.toBe("leaver");
     });
   });
 
