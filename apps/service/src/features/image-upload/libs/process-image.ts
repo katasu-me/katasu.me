@@ -107,7 +107,8 @@ export async function processImageFile(file: File): Promise<ProcessedImage> {
     }
 
     // 再エンコードで逆に大きくなった場合は元ファイルを採用（元ファイルはスキーマでサイズ検証済みのため安全）
-    if (blob.size >= file.size) {
+    // 縮小が必要な画像は、サーバーの画素数制限（MAX_DECODE_PIXELS）にかからないよう必ず縮小後のものを送る
+    if (!needsResize && blob.size >= file.size) {
       return { file, width: bitmap.width, height: bitmap.height, thumbhash };
     }
 

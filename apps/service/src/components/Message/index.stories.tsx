@@ -1,9 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react";
-import Message from ".";
+import Message from "./index";
 
 const meta = {
   title: "Components/Message",
   component: Message,
+  parameters: {
+    layout: "centered",
+  },
   tags: ["autodocs"],
 } satisfies Meta<typeof Message>;
 
@@ -12,13 +15,6 @@ type Story = StoryObj<typeof meta>;
 
 export const Default: Story = {
   args: {
-    message: "からっぽです",
-  },
-};
-
-export const ErrorMessage: Story = {
-  args: {
-    message: "エラーが発生しました",
-    icon: "error",
+    message: "まだなにもありません",
   },
 };

@@ -3,6 +3,7 @@ import { fetchImagesByUserId, fetchTagsByUserId, fetchTotalImageCountByUserId } 
 import { queryOptions } from "@tanstack/react-query";
 import { createServerFn } from "@tanstack/react-start";
 import { type InferInput, number, object, string } from "valibot";
+import { logError } from "@/libs/log-error";
 import { getUserSession } from "../../auth/libs/auth";
 import { GALLERY_PAGE_SIZE } from "../constants/page";
 import { GalleryViewSchema } from "../schemas/view";
@@ -65,7 +66,7 @@ const userPageLoaderFn = createServerFn({ method: "GET" })
     ]);
 
     if (!imagesResult.success) {
-      console.error("[user-page] 画像の取得に失敗しました:", imagesResult.error);
+      logError("[user-page] 画像の取得に失敗しました:", imagesResult.error);
       throw new Error(imagesResult.error.message);
     }
 

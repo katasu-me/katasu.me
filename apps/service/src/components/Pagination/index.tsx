@@ -1,7 +1,6 @@
 import { Link, useLocation } from "@tanstack/react-router";
 import type { ComponentProps, ReactNode } from "react";
-import { css, cva, cx } from "styled-system/css";
-import type { SystemStyleObject } from "styled-system/types";
+import { twMerge } from "tailwind-merge";
 import ChevronLeft from "@/assets/icons/chevron-left.svg?react";
 import ChevronRight from "@/assets/icons/chevron-right.svg?react";
 import IconButton from "@/components/IconButton";
@@ -9,37 +8,13 @@ import IconButton from "@/components/IconButton";
 type Props = {
   currentPage: number;
   totalPages: number;
-  cssProps?: SystemStyleObject;
-} & Omit<ComponentProps<"nav">, "children" | "className">;
+  className?: string;
+} & Omit<ComponentProps<"nav">, "children">;
 
-const pageButtonStyles = cva({
-  base: {
-    display: "flex",
-    w: "10",
-    h: "10",
-    alignItems: "center",
-    justifyContent: "center",
-    rounded: "md",
-    borderWidth: "1px",
-    borderColor: "warm-black",
-    transition: "all 400ms token(easings.magnetic)",
-  },
-  variants: {
-    state: {
-      active: {
-        bg: "warm-black",
-        color: "white",
-      },
-      inactive: {
-        bg: "warm-white",
-        color: "warm-black",
-        _hover: {
-          filter: "brightness(0.9)",
-        },
-      },
-    },
-  },
-});
+const baseButtonStyle =
+  "flex size-10 items-center justify-center rounded-md border border-warm-black transition-all duration-400 ease-magnetic";
+const activeButtonStyle = "bg-warm-black text-white";
+const inactiveButtonStyle = "bg-warm-white text-warm-black hover:brightness-90";
 
 type PageButtonProps = {
   page: number;
@@ -50,7 +25,7 @@ type PageButtonProps = {
 function PageButton({ page, isCurrent, pathname }: PageButtonProps) {
   if (isCurrent) {
     return (
-      <span aria-current="page" className={pageButtonStyles({ state: "active" })}>
+      <span aria-current="page" className={twMerge(baseButtonStyle, activeButtonStyle)}>
         {page}
       </span>
     );
@@ -64,7 +39,7 @@ function PageButton({ page, isCurrent, pathname }: PageButtonProps) {
         page,
       })}
       aria-label={`ページ${page}へ`}
-      className={pageButtonStyles({ state: "inactive" })}
+      className={twMerge(baseButtonStyle, inactiveButtonStyle)}
     >
       {page}
     </Link>
@@ -73,20 +48,22 @@ function PageButton({ page, isCurrent, pathname }: PageButtonProps) {
 
 function Ellipsis() {
   return (
-    <span className={css({ px: "2", color: "warm-black" })} aria-hidden="true">
+    <span className="px-2 text-warm-black" aria-hidden="true">
       ...
     </span>
   );
 }
 
-export default function Pagination({ currentPage, totalPages, cssProps, ...props }: Props) {
+export default function Pagination({ currentPage, totalPages, className, ...props }: Props) {
   const location = useLocation();
 
   const renderPageNumbers = (): ReactNode[] => {
     const items: ReactNode[] = [];
 
+    // 先頭
     items.push(<PageButton key={1} page={1} isCurrent={currentPage === 1} pathname={location.pathname} />);
 
+    // 省略
     if (currentPage > 3) {
       items.push(<Ellipsis key="ellipsis1" />);
     }
@@ -97,6 +74,7 @@ export default function Pagination({ currentPage, totalPages, cssProps, ...props
       );
     }
 
+    // 現在のページ
     if (currentPage !== 1 && currentPage !== totalPages) {
       items.push(<PageButton key={currentPage} page={currentPage} isCurrent={true} pathname={location.pathname} />);
     }
@@ -107,10 +85,12 @@ export default function Pagination({ currentPage, totalPages, cssProps, ...props
       );
     }
 
+    // 省略
     if (currentPage < totalPages - 2) {
       items.push(<Ellipsis key="ellipsis2" />);
     }
 
+    // 末尾
     if (totalPages !== 1) {
       items.push(
         <PageButton
@@ -130,10 +110,7 @@ export default function Pagination({ currentPage, totalPages, cssProps, ...props
   const isLastPage = currentPage === totalPages;
 
   return (
-    <nav
-      className={css({ display: "flex", alignItems: "center", justifyContent: "center", gap: "3" }, cssProps)}
-      {...props}
-    >
+    <nav className={twMerge("flex items-center justify-center gap-3", className)} {...props}>
       {!isFirstPage && (
         <IconButton asChild>
           <Link
@@ -144,12 +121,12 @@ export default function Pagination({ currentPage, totalPages, cssProps, ...props
             })}
             title="前のページへ"
           >
-            <ChevronLeft className={css({ w: "5", h: "5" })} />
+            <ChevronLeft className="h-5 w-5" />
           </Link>
         </IconButton>
       )}
 
-      <div className={cx(css({ display: "flex", alignItems: "center", gap: "2" }))}>{pageNumbers}</div>
+      <div className="flex items-center gap-2">{pageNumbers}</div>
 
       {!isLastPage && (
         <IconButton asChild>
@@ -161,7 +138,7 @@ export default function Pagination({ currentPage, totalPages, cssProps, ...props
             })}
             title="次のページへ"
           >
-            <ChevronRight className={css({ w: "5", h: "5" })} />
+            <ChevronRight className="h-5 w-5" />
           </Link>
         </IconButton>
       )}

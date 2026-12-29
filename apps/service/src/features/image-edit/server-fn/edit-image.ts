@@ -5,6 +5,7 @@ import { object, optional, safeParse, string } from "valibot";
 import { ERROR_MESSAGE } from "@/constants/error";
 import { requireAuth } from "@/features/auth/libs/auth";
 import { CACHE_KEYS, invalidateCaches } from "@/libs/cache";
+import { logError } from "@/libs/log-error";
 import { editImageSchema } from "../schemas/edit";
 
 const EditImageInputSchema = object({
@@ -83,7 +84,7 @@ export const editImageFn = createServerFn({ method: "POST" })
       });
 
       if (!updateImageResult.success) {
-        console.error("[edit] 画像情報の更新に失敗しました:", updateImageResult.error);
+        logError("[edit] 画像情報の更新に失敗しました:", updateImageResult.error);
 
         return {
           success: false,
@@ -104,7 +105,7 @@ export const editImageFn = createServerFn({ method: "POST" })
         success: true,
       };
     } catch (error) {
-      console.error("[edit] 画像情報の更新に失敗しました:", error);
+      logError("[edit] 画像情報の更新に失敗しました:", error);
 
       return {
         success: false,

@@ -158,6 +158,25 @@ export async function fetchUserImageStatus(
 }
 
 /**
+ * ユーザーが存在するかを確認する（退会済みかどうかの判定用）
+ * @param dbInstance D1インスタンス
+ * @param userId ユーザーID
+ * @returns 存在する場合true
+ */
+export async function checkUserExists(dbInstance: AnyD1Database, userId: string): Promise<ActionResult<boolean>> {
+  try {
+    const result = await getDB(dbInstance).select({ id: user.id }).from(user).where(eq(user.id, userId)).get();
+
+    return {
+      success: true,
+      data: result !== undefined,
+    };
+  } catch (error) {
+    return createDBActionError("ユーザーの存在確認に失敗しました", error);
+  }
+}
+
+/**
  * ユーザー情報を更新する
  * @param dbInstance D1インスタンス
  * @param userId ユーザーID

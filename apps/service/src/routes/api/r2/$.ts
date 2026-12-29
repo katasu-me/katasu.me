@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createFileRoute, notFound } from "@tanstack/react-router";
+import { logError } from "@/libs/log-error";
 
 export const Route = createFileRoute("/api/r2/$")({
   server: {
@@ -29,7 +30,7 @@ export const Route = createFileRoute("/api/r2/$")({
 
           return new Response(object.body);
         } catch (error) {
-          console.error("[DEV] Error fetching file from R2:", error);
+          logError("[DEV] Error fetching file from R2:", error);
           return new Response("Error fetching file", { status: 500 });
         }
       },
