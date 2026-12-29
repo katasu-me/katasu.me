@@ -17,6 +17,7 @@ import {
 } from "../../../../test/platform";
 import { runInRequest } from "../../../../test/server-fn";
 import { deleteAccountFn } from "./delete-account";
+import { updateCustomUrlFn } from "./update-custom-url";
 import { updateUserSettingsFn } from "./update-user-settings";
 
 vi.mock("@tanstack/react-start", async (importOriginal) => ({
@@ -255,5 +256,58 @@ describe("updateUserSettingsFn", () => {
 
     expect(result).toEqual({ success: false, error: "アバター画像の削除に失敗しました" });
     expect(await queryRows("SELECT avatarSetAt FROM user WHERE id = 'avatar-error'")).toEqual([{ avatarSetAt: 1 }]);
+  });
+});
+
+describe("updateCustomUrlFn", () => {
+  const updateCustomUrl = (cookie: string, customUrl: string) =>
+    runInRequest(cookie, () => updateCustomUrlFn({ data: { customUrl } }));
+
+  const getCustomUrl = async (userId: string) => {
+    const [row] = await queryRows<{ customUrl: string | null }>("SELECT customUrl FROM user WHERE id = ?", userId);
+    return row?.customUrl;
+  };
+
+  it("カスタムURLを保存できる", async () => {
+    const cookie = await createActiveUser("url-saved");
+
+    const { result } = await updateCustomUrl(cookie, "saved-url");
+
+    expect(result).toEqual({ success: true });
+    expect(await getCustomUrl("url-saved")).toBe("saved-url");
+  });
+
+  it("DBの更新に失敗したら、成功と偽らずエラーを返し、元のURLを保つ", async () => {
+    const cookie = await createActiveUser("url-error");
+    await updateCustomUrl(cookie, "before-url");
+    await queryRows("CREATE TRIGGER fail_update BEFORE UPDATE ON user BEGIN SELECT RAISE(ABORT, 'secret detail'); END");
+
+    try {
+      const { result } = await updateCustomUrl(cookie, "after-url");
+
+      expect(result).toEqual({ success: false, error: "カスタムURLの更新中にエラーが発生しました" });
+      expect(await getCustomUrl("url-error")).toBe("before-url");
+    } finally {
+      await queryRows("DROP TRIGGER fail_update");
+    }
+  });
+
+  it("空き確認の直後に他人が同じURLを取得したら、エラーを返す", async () => {
+    const cookie = await createActiveUser("url-loser");
+    await createActiveUser("url-winner");
+    // 更新の直前に他人が取得した状態を、一意制約の違反として再現する
+    await queryRows(
+      `CREATE TRIGGER take_url BEFORE UPDATE OF customUrl ON user WHEN NEW.id = 'url-loser'
+        BEGIN UPDATE user SET customUrl = NEW.customUrl WHERE id = 'url-winner'; END`,
+    );
+
+    try {
+      const { result } = await updateCustomUrl(cookie, "contested");
+
+      expect(result).toEqual({ success: false, error: "カスタムURLの更新中にエラーが発生しました" });
+      expect(await getCustomUrl("url-loser")).toBeNull();
+    } finally {
+      await queryRows("DROP TRIGGER take_url");
+    }
   });
 });

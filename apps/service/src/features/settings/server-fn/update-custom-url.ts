@@ -65,12 +65,12 @@ export const updateCustomUrlFn = createServerFn({ method: "POST" })
       }
     }
 
-    try {
-      await updateUser(env.DB, session.user.id, {
-        customUrl: customUrlValue,
-      });
-    } catch (error) {
-      logError("[settings] カスタムURLの更新に失敗しました:", error);
+    const updateResult = await updateUser(env.DB, session.user.id, {
+      customUrl: customUrlValue,
+    });
+
+    if (!updateResult.success) {
+      logError("[settings] カスタムURLの更新に失敗しました:", updateResult.error);
 
       return {
         success: false,
