@@ -56,7 +56,7 @@ export function getAuth() {
         clientSecret: env.GOOGLE_CLIENT_SECRET ?? "",
         // メールアドレスは保存しない。Better Authが検索や保存に使う前に、GoogleのアカウントIDから作った仮名へ置き換える。
         // TODO: クローズドβの終了後は招待リストの照合も不要になるため、emailスコープを外してメールアドレスを受け取らないようにできる
-        //       （disableDefaultScope: true, scope: ["openid"]）
+        //       （disableDefaultScope: true, scope: ["openid"], includeGrantedScopes: false）
         mapProfileToUser: ({ sub }) => ({ email: toPseudonymousEmail(sub) }),
       },
     },
