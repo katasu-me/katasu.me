@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { StorybookConfig } from "@storybook/react-vite";
 import type { PluginOption } from "vite";
 
@@ -5,6 +6,14 @@ import type { PluginOption } from "vite";
 // vite.config.ts をそのまま継承すると TanStack Start の manifest 生成が Storybook のエントリを
 // 「複数エントリ」とみなしてビルドが失敗するため、これらのプラグインを除外する
 const EXCLUDED_PLUGIN_PREFIXES = ["vite-plugin-cloudflare", "tanstack"];
+
+// Server Function を読み込むコンポーネント（アップロードフォームなど）も表示できるよう、上で除外した処理に依存するモジュールを差し替える
+const stub = (name: string) => path.resolve(import.meta.dirname, "stubs", name);
+const SERVER_MODULE_ALIASES = [
+  { find: /^@tanstack\/react-start$/, replacement: stub("react-start.ts") },
+  { find: /^@tanstack\/react-start\/server$/, replacement: stub("server-only.ts") },
+  { find: /^cloudflare:workers$/, replacement: stub("server-only.ts") },
+];
 
 const flattenPlugins = async (plugins: PluginOption[]): Promise<PluginOption[]> => {
   const resolved = await Promise.all(plugins.map(async (plugin) => await plugin));
@@ -30,6 +39,16 @@ const config: StorybookConfig = {
           EXCLUDED_PLUGIN_PREFIXES.some((prefix) => plugin.name.startsWith(prefix))
         ),
     );
+
+    const alias = config.resolve?.alias ?? [];
+    config.resolve = {
+      ...config.resolve,
+      alias: [
+        ...SERVER_MODULE_ALIASES,
+        ...(Array.isArray(alias) ? alias : Object.entries(alias).map(([find, replacement]) => ({ find, replacement }))),
+      ],
+    };
+
     return config;
   },
 };

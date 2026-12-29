@@ -1,29 +1,21 @@
 import { Link } from "@tanstack/react-router";
-import { css, cx } from "styled-system/css";
-import type { SystemStyleObject } from "styled-system/types";
+import { twMerge } from "tailwind-merge";
 import { DEFAULT_AVATAR_URL } from "@/constants/image";
 
 type Props = {
   userSlug: string;
   username: string;
   iconImage?: string;
-  cssProps?: SystemStyleObject;
+  className?: string;
 };
 
-export default function UserIcon({ userSlug, username, iconImage, cssProps }: Props) {
+export default function UserIcon({ userSlug, username, iconImage, className }: Props) {
   const avatarImageUrl = iconImage ? iconImage : DEFAULT_AVATAR_URL;
   const alt = `${username}さんのアイコン`;
 
   return (
     <Link
-      className={cx(
-        "interactive-scale",
-        css({
-          display: "flex",
-          alignItems: "center",
-          gap: "3",
-        }),
-      )}
+      className="interactive-scale flex items-center gap-3"
       to="/user/$userSlug"
       params={{ userSlug }}
       search={{
@@ -32,23 +24,13 @@ export default function UserIcon({ userSlug, username, iconImage, cssProps }: Pr
       }}
     >
       <img
-        className={css(
-          {
-            w: "10",
-            h: "10",
-            overflow: "hidden",
-            rounded: "full",
-            borderWidth: "1px",
-            borderColor: "warm-black-50",
-          },
-          cssProps,
-        )}
+        className={twMerge("size-10 overflow-hidden rounded-full border border-warm-black-50", className)}
         src={avatarImageUrl}
         alt={alt}
         width={46}
         height={46}
       />
-      <span className={css({ letterSpacing: "widest" })}>{username}</span>
+      <span className="tracking-widest">{username}</span>
     </Link>
   );
 }

@@ -1,30 +1,16 @@
-import { css } from "styled-system/css";
-import type { SystemStyleObject } from "styled-system/types";
+import { twMerge } from "tailwind-merge";
 import animationEmojiPlant from "@/assets/animation-emoji/512.gif?url";
 
 type Props = {
   title?: string;
-  cssProps?: SystemStyleObject;
+  className?: string;
 };
 
-export function Loading({ title, cssProps }: Props) {
+export function Loading({ title, className }: Props) {
   return (
-    <div
-      className={css(
-        {
-          display: "flex",
-          h: "full",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-        },
-        cssProps,
-      )}
-    >
-      <img className={css({ boxSize: "16" })} src={animationEmojiPlant} alt="生えてくる双葉" />
-      <p className={css({ mt: "3", fontSize: "sm", lineHeight: "5", letterSpacing: "wider" })}>
-        {title || "ちょっとまってね"}
-      </p>
+    <div className={twMerge("flex h-full flex-col items-center justify-center", className)}>
+      <img className="size-16" src={animationEmojiPlant} alt="生えてくる双葉" />
+      <p className="mt-3 text-sm tracking-wider">{title || "ちょっとまってね"}</p>
     </div>
   );
 }

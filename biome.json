@@ -1,14 +1,7 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.6/schema.json",
   "files": {
-    "includes": [
-      "**",
-      "!**/.wrangler",
-      "!**/node_modules",
-      "!**/routeTree.gen.ts",
-      "!**/worker-configuration.d.ts",
-      "!**/styled-system"
-    ]
+    "includes": ["**", "!**/.wrangler", "!**/node_modules", "!**/routeTree.gen.ts", "!**/worker-configuration.d.ts"]
   },
   "vcs": {
     "enabled": true,
@@ -61,6 +54,9 @@
     }
   },
   "css": {
+    "parser": {
+      "tailwindDirectives": true
+    },
     "formatter": {
       "enabled": true,
       "indentStyle": "space",
