@@ -71,7 +71,7 @@ describe("getAuth", () => {
 
     expect(location).toMatch(/^\/auth\/error\?error=signup_paused&/);
     expect(cookie).not.toContain("session_token");
-    expect(await queryRows("SELECT * FROM user WHERE email = 'new@example.com'")).toEqual([]);
+    expect(await queryRows("SELECT * FROM user")).toEqual([]);
     expect(await queryRows("SELECT * FROM account WHERE accountId = 'new'")).toEqual([]);
   });
 
@@ -117,7 +117,7 @@ describe("getAuth", () => {
     expect(location).toBe("/auth/signup");
 
     const [user] = await queryRows<{ id: string; name: string; image: null }>(
-      "SELECT id, name, image FROM user WHERE email = 'reopened@example.com'",
+      "SELECT id, name, image FROM user WHERE id = (SELECT userId FROM account WHERE accountId = 'reopened')",
     );
     expect(user).toMatchObject({ name: "", image: null });
     expect(await selectTokens(user.id)).toEqual([EMPTY_TOKENS]);

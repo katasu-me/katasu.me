@@ -10,6 +10,8 @@ import { drizzle } from "drizzle-orm/d1";
 import { nanoid } from "nanoid";
 import { logAuthMessage, logError } from "@/libs/log-error";
 import { IS_SIGNUP_PAUSED, SIGNUP_PAUSED_ERROR_CODE, SIGNUP_PAUSED_MESSAGE } from "../constants/signup";
+import { isInvitedToBeta } from "./beta-invitation";
+import { assertPseudonymousEmail, toPseudonymousEmail } from "./email-pseudonym";
 import { withSafeErrors } from "./safe-adapter";
 
 /** Googleのトークンはログイン時の本人確認にしか使わないため保存しない（IDトークンには氏名とメールアドレスも含まれる） */
@@ -52,6 +54,25 @@ export function getAuth() {
       google: {
         clientId: env.GOOGLE_CLIENT_ID ?? "",
         clientSecret: env.GOOGLE_CLIENT_SECRET ?? "",
+        // メールアドレスは保存しない。Better Authが検索や保存に使う前に、GoogleのアカウントIDから作った仮名へ置き換える。
+        // TODO: クローズドβの終了後は招待リストの照合も不要になるため、emailスコープを外してメールアドレスを受け取らないようにできる
+        //       （disableDefaultScope: true, scope: ["openid"], includeGrantedScopes: false）
+        mapProfileToUser: ({ sub }) => ({ email: toPseudonymousEmail(sub) }),
+      },
+    },
+    user: {
+      // クローズドβテストユーザーのみに制限
+      // user.emailは仮名になっているため、Googleから受け取ったままのプロフィールで照合する
+      // TODO: リリース時に削除
+      validateUserInfo: ({ source }) => {
+        // 新規登録の停止中は、招待の有無によらず下のフックが停止中のエラーを返す
+        if (source.action !== "create-user" || IS_SIGNUP_PAUSED) {
+          return;
+        }
+
+        if (!isInvitedToBeta(source.oauth?.profile?.email, env.BETA_ALLOWED_EMAILS)) {
+          return { error: "invitation_required", errorDescription: "クローズドβテストへの参加には招待が必要です" };
+        }
       },
     },
     databaseHooks: {
@@ -65,17 +86,7 @@ export function getAuth() {
               });
             }
 
-            // クローズドβテストユーザーのみに制限
-            // TODO: リリース時に削除
-            const allowedEmailsStr = env.BETA_ALLOWED_EMAILS;
-
-            if (allowedEmailsStr) {
-              const allowedEmails = allowedEmailsStr.split(",").map((email) => email.trim().toLowerCase());
-
-              if (!allowedEmails.includes(user.email.toLowerCase())) {
-                throw new Error("クローズドβテストへの参加には招待が必要です");
-              }
-            }
+            assertPseudonymousEmail(user.email);
 
             // ユーザー名とアイコン画像はユーザーが設定するので空にする
             return {
@@ -85,6 +96,13 @@ export function getAuth() {
                 image: null,
               },
             };
+          },
+        },
+        update: {
+          before: async ({ email }) => {
+            if (email !== undefined) {
+              assertPseudonymousEmail(email);
+            }
           },
         },
       },
